@@ -179,7 +179,11 @@ export default function App() {
                 ? legacy[1]
                 : 'music'
             : raw;
-          if (/^(music|library|player|podcasts|podcast-library|podcast-add|podcast-show|podcast-player)$/.test(target)) {
+          if (target === 'backend') {
+            // Backend settings sheet (unpaired/empty state on a fresh
+            // simulator install; openurl deep links prompt instead).
+            setSettingsVisible(true);
+          } else if (/^(music|library|player|podcasts|podcast-library|podcast-add|podcast-show|podcast-player)$/.test(target)) {
             navigate(target);
           }
           return;

@@ -40,7 +40,13 @@ module.exports = ({ config }) => {
   const appName = process.env.WAVEC_APP_NAME || local.appName;
   const scheme = process.env.WAVEC_SCHEME || local.scheme;
   const appleTeamId = real(process.env.WAVEC_APPLE_TEAM_ID) || real(local.appleTeamId);
+  // EAS identifies a project by ID but refuses commands when the slug
+  // does not match the registered project's slug, so a household
+  // reusing an existing EAS project must be able to set its slug
+  // locally (gitignored) instead of editing tracked app.json.
+  const slug = real(process.env.WAVEC_SLUG) || real(local.slug);
   if (appName) config.name = appName;
+  if (slug) config.slug = slug;
   // Register the configured scheme plus both current and legacy
   // pairing schemes so existing pairing QRs/deep links keep working.
   config.scheme = [...new Set([scheme, 'wavec', 'chubbysound'].filter(Boolean))];

@@ -536,6 +536,15 @@ enum ArtworkCacheLogic {
 /// shows app gain, and the volume sheet also shows system and
 /// approximate effective (gain x system) levels.
 enum VolumeLogic {
+    /// Build 20: Crown controls the real system media volume via
+    /// WKInterfaceVolumeControl(.local) — the only sanctioned
+    /// watchOS path (no public system-volume setter exists).
+    /// App gain is 1.0 normally so WaveC, Control Center, Now
+    /// Playing and AirPods all move the same number. The one
+    /// deliberate exception is Quiet mode (night/sleep): player
+    /// gain 0.5, i.e. half of whatever the system level is.
+    static let quietGain = 0.5
+
     static func clamp(_ value: Double) -> Double {
         guard value.isFinite else { return 1 }
         return min(max(value, 0), 1)
@@ -545,237 +554,20 @@ enum VolumeLogic {
         Int((clamp(value) * 100).rounded())
     }
 
-    static func effective(appGain: Double, systemVolume: Double) -> Double {
-        clamp(appGain) * clamp(systemVolume)
+    static func playerGain(quietMode: Bool) -> Double {
+        quietMode ? quietGain : 1
     }
 
-    static func stepped(_ value: Double, by step: Double) -> Double {
-        clamp((clamp(value) + step).rounded(toPlaces: 2))
+    static func effective(systemVolume: Double,
+                          quietMode: Bool) -> Double {
+        clamp(systemVolume) * playerGain(quietMode: quietMode)
     }
 
-    // Build 9 (the owner Dec 25 14:51-14:55 PT: build 8 crown
-    // volume was still too aggressive; target ~300 detents
-    // for a full sweep). Build 7 mapped crown detents
-    // linearly at 0.05 gain/detent (20 detents full sweep).
-    // Build 8 stepped crown position by 0.015/detent
-    // (~66.7 detents full sweep). Build 9 steps exactly
-    // 1/300 = 0.003333... position/detent (300 detents full
-    // sweep, 4.5x slower than build 8), retaining
-    // gain = position^1.5. Per-detent gain is therefore
-    // ~0.0023 at 10% gain, ~0.0043 at 65%, and ~0.0049 at
-    // 95%. Steppers/HUD/drag bar are unchanged; only crown
-    // mapping slows.
-    static let crownStep = 1.0 / 300.0
-    static let crownExponent = 1.5
-    /// Detents for a full 0->1 crown sweep (build 8: ~66.7).
-    static var crownFullSweepDetents: Double { 1 / crownStep }
-
-    static func gain(forCrownPosition position: Double) -> Double {
-        pow(clamp(position), crownExponent)
-    }
-
-    static func crownPosition(forGain gain: Double) -> Double {
-        pow(clamp(gain), 1 / crownExponent)
-    }
-
-    // Build 12 direction (the owner Dec 25 16:03 PT: "Scroll up
-    // is louder volume. Please fix."). Builds 10-11 inverted
-    // the binding (binding 1 = silence, 0 = full) on the
-    // assumption that physical Crown-up decreases the
-    // digitalCrownRotation value; on the owner's wrist that was
-    // backwards. The binding is therefore DIRECT again:
-    // physical Crown rotation upward (top of the crown
-    // moving up/away) increases the digitalCrownRotation
-    // value, and value up = crown position up = gain up
-    // (louder). Crown-down decreases value and gain
-    // (quieter). Binding 0 = silence, 1 = full gain. Step
-    // size (300 detents/full sweep), perceptual curve,
-    // horizontal left->right fill, 3.5s velocity cap, and
-    // green-bar suppression are unchanged from build 11.
-    static func crownBindingValue(forGain gain: Double) -> Double {
-        crownPosition(forGain: gain)
-    }
-
-    static func gain(forCrownBindingValue value: Double) -> Double {
-        gain(forCrownPosition: clamp(value))
-    }
-
-    /// Horizontal HUD/sheet fill fraction, anchored LEFT
-    /// (the owner Dec 25 15:30 PT correction: build 10 vertical
-    /// bar was a wrong interpretation): 0 = empty at left,
-    /// 1 = filled to the right edge.
-    static func horizontalFillFraction(appGain: Double) -> Double {
-        clamp(appGain)
-    }
-
-    /// Horizontal drag: right = louder, left = quieter.
-    static func gain(forHorizontalDragX x: Double,
-                     width: Double) -> Double {
-        guard width > 0, x.isFinite else { return 0 }
-        return clamp(x / width)
-    }
-
-    // Build 11 velocity cap (the owner Dec 25 15:30 PT) capped
-    // the effective rate at a >=3.5s full sweep, but did it
-    // with a queued target + catch-up tick — so after a fast
-    // spin the gain kept moving after he stopped (momentum,
-    // the owner Dec 25 16:04 PT: remove it). Build 12 clamps at
-    // INPUT instead: each Crown input event may move the
-    // position by at most rate*dt (dt since the previous
-    // Crown event, capped at 0.25s so idle time cannot bank
-    // allowance) and at most 6 detents per event however
-    // large the accelerated delta. Excess delta is
-    // discarded, never banked: there is no target, no tick,
-    // no inertia — gain changes only while the Crown is
-    // actually rotating and stops the instant rotation
-    // stops. Slow deliberate detents (1 step per event,
-    // dt >= ~12ms) pass through exact; an aggressive spin
-    // still cannot jump 0->100 instantly (full sweep
-    // >=3.5s of actual rotation).
-    static let minFullSweepSeconds = 3.5
-    static var maxCrownPositionRatePerSecond: Double {
-        1 / minFullSweepSeconds
-    }
-    static let maxCrownDetentsPerInputEvent = 6.0
-
-    /// Clamp one Crown input event: move `current` position
-    /// toward `requested` by at most the input allowance
-    /// for `dt` seconds since the previous Crown event.
-    /// The unapplied remainder is discarded by the caller
-    /// (no queued target), so stopping rotation stops gain.
-    static func crownInputClampedPosition(
-        current: Double, requested: Double, dt: Double
-    ) -> Double {
-        let cur = clamp(current), req = clamp(requested)
-        guard dt.isFinite, dt > 0 else { return cur }
-        let allowance = min(
-            maxCrownDetentsPerInputEvent * crownStep,
-            maxCrownPositionRatePerSecond * min(dt, 0.25))
-        if req > cur { return min(req, cur + allowance) }
-        return max(req, cur - allowance)
-    }
-
-    /// Gain change from one crown detent starting at `gain`.
-    static func crownDetentGainDelta(fromGain start: Double) -> Double {
-        let pos = crownPosition(forGain: start)
-        return gain(forCrownPosition: min(pos + crownStep, 1))
-            - clamp(start)
-    }
-
-    /// Build 8 honest cap state: WaveC gain at max but the
-    /// system/route level below 100% — crown cannot make it
-    /// louder; only Control Center / the route device can.
-    /// (No public watchOS system-volume setter exists:
-    /// AVAudioSession.outputVolume is readonly, MPVolumeView
-    /// is MP_UNAVAILABLE on watchOS — verified in the
-    /// watchOS 27.2 SDK headers Dec 25, 2026. Gain >1 is not
-    /// used: AVPlayer.volume/AudioMix cap at 1.0 and boosting
-    /// past unity via an audio engine would clip/distort.)
-    static func isSystemCapped(appGain: Double,
-                               systemVolume: Double) -> Bool {
-        clamp(appGain) >= 0.999 && clamp(systemVolume) < 0.99
-    }
-
-    // Build 15 discrete levels (the owner Dec 26 08:08 PT:
-    // volume is levels 1-10, 10 segmented pills, filled =
-    // current level; Crown needs substantial rotation per
-    // level so an accidental bump never changes volume).
-    // Gain maps perceptually: gain = (level/10)^1.5, so
-    // level 1 = 0.032 (quietest audible, NOT mute — the old
-    // continuous 0/mute is gone; pause is the silence path),
-    // level 5 = 0.354, level 7 = 0.586, level 10 = 1.0.
-    static let minLevel = 1
-    static let maxLevel = 10
-    /// ~30 detents per level keeps the ~300-detent
-    /// full-sweep feel across 10 levels.
-    static let detentsPerLevel = 30.0
-    /// Incidental rotation decays with a 3s half-life:
-    /// a bump of a few detents is forgotten in seconds and
-    /// repeated bumps minutes apart never add up to a level.
-    /// Deliberate sustained rotation (30 detents within a
-    /// few seconds) still steps exactly one level.
-    static let accumulatorHalfLifeSeconds = 3.0
-
-    static func clampLevel(_ level: Int) -> Int {
-        min(max(level, minLevel), maxLevel)
-    }
-
-    static func gain(forLevel level: Int) -> Double {
-        pow(Double(clampLevel(level)) / Double(maxLevel),
-            crownExponent)
-    }
-
-    /// Nearest level for a (possibly legacy continuous)
-    /// stored gain; 0/mute snaps to level 1.
-    static func level(forGain gain: Double) -> Int {
-        let pos = crownPosition(forGain: gain)
-        return clampLevel(Int((pos * Double(maxLevel)).rounded()))
-    }
-
-    static func symbolName(appGain: Double) -> String {
-        let gain = clamp(appGain)
-        if level(forGain: gain) <= 4 {
-            return "speaker.wave.1.fill"
-        }
+    static func symbolName(systemVolume: Double) -> String {
+        let volume = clamp(systemVolume)
+        if volume <= 0.01 { return "speaker.slash.fill" }
+        if volume <= 0.4 { return "speaker.wave.1.fill" }
         return "speaker.wave.2.fill"
-    }
-}
-
-/// Crown detent accumulator for discrete volume levels.
-/// Signed pending detents decay over time (half-life
-/// VolumeLogic.accumulatorHalfLifeSeconds) so incidental
-/// bumps accumulate to nothing; crossing +/-30 pending
-/// detents emits one level step and keeps the remainder.
-/// Per-event input is capped (build 12 no-momentum rule):
-/// at most 6 detents and at most the 3.5s-full-sweep rate,
-/// excess discarded, never banked.
-struct CrownLevelAccumulator {
-    private(set) var pendingDetents: Double = 0
-    private var lastEventAt: Double?
-
-    mutating func reset() {
-        pendingDetents = 0
-        lastEventAt = nil
-    }
-
-    /// Feed one Crown event's signed detent delta at time
-    /// `now` (seconds, monotonic). Returns level steps to
-    /// apply (usually 0, at most +/-1 per event).
-    mutating func add(detents: Double, now: Double) -> Int {
-        guard detents.isFinite, now.isFinite else { return 0 }
-        let dt = lastEventAt.map { max(now - $0, 0) } ?? 0
-        lastEventAt = now
-        if dt > 0 {
-            pendingDetents *= pow(
-                0.5, dt / VolumeLogic.accumulatorHalfLifeSeconds)
-        }
-        // Input cap: slow deliberate detents pass exact;
-        // accelerated fast-spin deltas are clamped and the
-        // excess discarded (no momentum after stopping).
-        let rateAllowance = max(
-            1.0,
-            VolumeLogic.maxCrownPositionRatePerSecond
-                / VolumeLogic.crownStep * min(dt, 0.25))
-        let allowance = min(
-            VolumeLogic.maxCrownDetentsPerInputEvent,
-            rateAllowance)
-        pendingDetents += min(max(detents, -allowance), allowance)
-        if pendingDetents >= VolumeLogic.detentsPerLevel {
-            pendingDetents -= VolumeLogic.detentsPerLevel
-            return 1
-        }
-        if pendingDetents <= -VolumeLogic.detentsPerLevel {
-            pendingDetents += VolumeLogic.detentsPerLevel
-            return -1
-        }
-        return 0
-    }
-}
-
-private extension Double {
-    func rounded(toPlaces places: Int) -> Double {
-        let factor = pow(10.0, Double(places))
-        return (self * factor).rounded() / factor
     }
 }
 

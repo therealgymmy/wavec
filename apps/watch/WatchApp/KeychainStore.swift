@@ -126,18 +126,12 @@ enum Prefs {
         set { defaults.set(newValue, forKey: "repeatMode") }
     }
 
-    /// WaveC app gain (AVPlayer.volume), NOT system volume:
-    /// watchOS exposes no public system-volume setter to apps.
-    /// Default 1.0 so build 7 never surprises with quieter audio;
-    /// persisted across launches/tracks, sanitized on read/write.
-    static var appVolumeGain: Double {
-        get {
-            guard let raw = defaults.object(forKey: "appVolumeGain")
-                    as? Double else { return 1 }
-            return VolumeLogic.clamp(raw)
-        }
-        set { defaults.set(VolumeLogic.clamp(newValue),
-                           forKey: "appVolumeGain") }
+    /// Quiet mode (build 20): player gain 0.5 of system volume
+    /// for night/sleep listening. Default off; explicit on
+    /// persists across launches/updates.
+    static var quietMode: Bool {
+        get { defaults.bool(forKey: "quietMode") }
+        set { defaults.set(newValue, forKey: "quietMode") }
     }
 
     /// Edge swipe hints on home show until the owner first pages to

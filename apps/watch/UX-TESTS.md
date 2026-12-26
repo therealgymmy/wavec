@@ -52,15 +52,25 @@ UI tests, and marked as such — never silently "passed".
 - [ ] Podcast speed control; progress/resume position correct
 - [ ] Artwork present; missing-artwork fallback deliberate
 
-### Crown volume (unit-proven; no simulator Crown injection)
-- [ ] Crown up = louder, down = quieter, levels 1–10 segmented pills
-- [ ] ~30 detents per level; accidental bump = no level change
-- [ ] No momentum: gain stops when Crown stops, any spin speed
-- [ ] Level 1 quietest audible (not mute); HUD shows level + system cap
-- [ ] Pill tap / steppers set level (UI-driven)
+### Crown / system volume (build 20)
+- [ ] Crown on Now Playing moves the REAL system volume via
+      WKInterfaceVolumeControl(.local); HUD % = system %
+      (wrist proof: Control Center slider agrees; simulator
+      has no Crown injection — structural gate + unit tests
+      only, never faked as driven)
+- [ ] No app-gain levels/pills/bump-decay anywhere; player
+      gain 1.0 normally (unit-proven)
+- [ ] Quiet mode ON: gain exactly 0.5, moon badge on artwork,
+      HUD/sheet show effective %; OFF: gain 1.0 (unit-proven
+      values, screenshot states nowquiet/settings-quiet)
+- [ ] Volume sheet: system ring + % + route + Quiet toggle;
+      Crown works there too
+- [ ] Crown focus follows visible page only (home paging /
+      Settings scrolling never stolen)
 
 ### Settings / Diagnostics
 - [ ] Crown scrolls Settings rows; finger drag scrolls too
+- [ ] Quiet mode toggle visible (Playback), default off, persists
 - [ ] Telemetry toggle visible, default on, explicit off persists
 - [ ] Download/artwork stats, clear cache, unpair confirmation
 

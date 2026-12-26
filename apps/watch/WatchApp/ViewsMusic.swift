@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 
 enum MusicRoute: Hashable {
     case allSongs
@@ -258,7 +259,8 @@ struct TrackListView: View {
 /// Build 7 navigation (the owner Dec 25 13:07 PT): swipe RIGHT from
 /// home lands here, swipe LEFT returns home (back chevron too,
 /// revealing the exact list/scroll position left behind). The
-/// Digital Crown here is VOLUME (app gain, HUD + speaker sheet);
+/// Digital Crown here is SYSTEM volume (build 20:
+/// WKInterfaceVolumeControl(.local), HUD shows true %);
 /// it never scrolls this page and never fights seek (touch drag).
 struct NowPlayingView: View {
     @EnvironmentObject private var state: AppState
@@ -279,8 +281,6 @@ struct NowPlayingView: View {
     @State private var showVolumeSheet = false
     @State private var showVolumeHUD = false
     @State private var hudHideTask: Task<Void, Never>?
-    @FocusState private var crownFocused: Bool
-
     init(isActive: Bool = true,
          onBack: @escaping () -> Void = {},
          suppressPager: Binding<Bool> = .constant(false),
@@ -293,19 +293,6 @@ struct NowPlayingView: View {
         self.forceVolumeSheet = forceVolumeSheet
         self._showVolumeSheet = State(initialValue: forceVolumeSheet)
         self._showVolumeHUD = State(initialValue: forceVolumeHUD)
-    }
-
-    /// Crown position space (build 9 perceptual curve): the
-    /// crown steps position by VolumeLogic.crownStep
-    /// (1/300, 300 detents/full sweep); gain is
-    /// position^1.5, 4.5x slower than build 8.
-    private var crownVolume: Binding<Double> {
-        Binding(
-            get: { VolumeLogic.crownBindingValue(
-                forGain: engine.appVolumeGain) },
-            set: { engine.applyCrownVolumeInput(
-                requestedGain: VolumeLogic.gain(
-                    forCrownBindingValue: $0)) })
     }
 
     var body: some View {
@@ -351,42 +338,37 @@ struct NowPlayingView: View {
                         with: .scale(scale: 0.92)))
             }
         }
-        .simultaneousGesture(TapGesture().onEnded {
-            // Button taps can move focus; any tap on Now Playing
-            // re-arms crown-volume.
-            if isActive && !showVolumeSheet { crownFocused = true }
-        })
-        // Crown = volume on this page only. focusable MUST precede
-        // digitalCrownRotation or rotation silently does nothing.
-        .focusable(isActive && !showVolumeSheet)
-        .focused($crownFocused)
-        .digitalCrownRotation(
-            crownVolume, from: 0, through: 1,
-            by: VolumeLogic.crownStep,
-            sensitivity: .low, isContinuous: false,
-            isHapticFeedbackEnabled: true)
-        // Build 11: hide the green system crown/scroll bar
-        // that overlapped the volume HUD (the owner 15:30 PT).
-        .digitalCrownAccessory(.hidden)
-        .focusEffectDisabled()
         .scrollIndicators(.hidden)
         .onAppear {
-            crownFocused = isActive
             if forceVolumeHUD { showVolumeHUD = true }
             suppressPager = showVolumeSheet
+            engine.refreshSystemVolume()
         }
         .onChange(of: isActive) { _, active in
-            crownFocused = active && !showVolumeSheet
             if !active { showVolumeHUD = false }
+            if active { engine.refreshSystemVolume() }
         }
-        .onChange(of: engine.appVolumeGain) { _, _ in
+        .onChange(of: engine.systemOutputVolume) { _, _ in
             guard isActive, !showVolumeSheet else { return }
             flashVolumeHUD()
         }
         .onChange(of: showVolumeSheet) { _, open in
             suppressPager = open
-            crownFocused = isActive && !open
-            if !open && isActive { flashVolumeHUD() }
+            if !open && isActive {
+                engine.refreshSystemVolume()
+                flashVolumeHUD()
+            }
+        }
+        // Poll fallback: outputVolume KVO can lag when the
+        // audio session is inactive; while Now Playing is the
+        // visible page, re-read twice a second so the HUD %
+        // tracks Crown/Control Center changes honestly.
+        .task(id: isActive) {
+            guard isActive else { return }
+            while !Task.isCancelled {
+                engine.refreshSystemVolume()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
         }
         .sheet(isPresented: $showVolumeSheet) {
             VolumeSheetView()
@@ -407,33 +389,39 @@ struct NowPlayingView: View {
         }
     }
 
-    /// Transient crown-volume HUD (build 15 discrete
-    /// levels): speaker glyph + 10 segmented pills (filled =
-    /// level) + "7/10", system cap hint below.
+    /// Transient system-volume HUD (build 20): speaker glyph
+    /// + true system % + fill bar; moon + effective % when
+    /// Quiet mode halves the gain.
     private var volumeHUD: some View {
         VStack(spacing: 5) {
             HStack(spacing: 8) {
                 Image(systemName: VolumeLogic.symbolName(
-                    appGain: engine.appVolumeGain))
+                    systemVolume: engine.systemOutputVolume))
                     .font(.system(size: 15, weight: .semibold))
                     .frame(width: 22)
-                VolumePills(level: engine.volumeLevel,
-                            pillWidth: 8, pillHeight: 12)
-                Text("\(engine.volumeLevel)/10")
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.22))
+                        Capsule().fill(Color.pink)
+                            .frame(width: max(
+                                5, geo.size.width
+                                    * engine.systemOutputVolume))
+                    }
+                }
+                .frame(width: 72, height: 8)
+                Text("\(VolumeLogic.percent(engine.systemOutputVolume))%")
                     .font(.footnote.bold().monospacedDigit())
                     .lineLimit(1)
                     .frame(width: 46, alignment: .trailing)
             }
-            if VolumeLogic.isSystemCapped(
-                appGain: engine.appVolumeGain,
-                systemVolume: engine.systemOutputVolume) {
-                Text("System \(VolumeLogic.percent(engine.systemOutputVolume))% caps it")
+            if engine.quietMode {
+                Label("Quiet \u{00B7} effective ~\(VolumeLogic.percent(engine.effectiveVolume))%",
+                      systemImage: "moon.fill")
                     .font(.caption2.bold())
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.indigo)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
             } else {
-                Text("WaveC \u{00B7} System \(VolumeLogic.percent(engine.systemOutputVolume))%")
+                Text("System volume")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -445,7 +433,8 @@ struct NowPlayingView: View {
                     in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "WaveC volume level \(engine.volumeLevel) of 10, system volume \(VolumeLogic.percent(engine.systemOutputVolume)) percent")
+            "System volume \(VolumeLogic.percent(engine.systemOutputVolume)) percent"
+            + (engine.quietMode ? ", quiet mode on" : ""))
     }
 
     private var emptyView: some View {
@@ -545,6 +534,20 @@ struct NowPlayingView: View {
                         size: size,
                         symbol: engine.mode == .podcast
                             ? "mic.fill" : "music.note")
+                .overlay(alignment: .topLeading) {
+                    // Quiet mode glanceable state: moon badge
+                    // on artwork so a halved gain never reads
+                    // as a volume bug at night.
+                    if engine.quietMode {
+                        Image(systemName: "moon.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(Color.indigo, in: Circle())
+                            .offset(x: -4, y: -4)
+                            .accessibilityLabel("Quiet mode on")
+                    }
+                }
             VStack(alignment: .leading, spacing: 3) {
                 Text(current.title)
                     .font(.footnote.bold())
@@ -707,32 +710,28 @@ struct NowPlayingView: View {
         .frame(height: 28)
     }
 
-    /// Discoverable volume fallback (crown is primary): speaker /
-    /// AirPods glyph opens the compact volume sheet with drag
-    /// bar, steppers, crown, route + system/effective levels.
+    /// System volume ring (build 20): the visible
+    /// WKInterfaceVolumeControl owns Crown input on this page
+    /// and moves the real system volume. Tap opens the sheet
+    /// (route + Quiet mode). The ring sits in the secondary
+    /// row where the old app-gain speaker button was.
     private var volumeButton: some View {
-        secondaryButton(
-            volumeSymbol, active: false,
-            label: "Volume") {
-            showVolumeSheet = true
+        ZStack {
+            SystemVolumeControl(isActive: isActive && !showVolumeSheet)
+                .frame(width: 38, height: 28)
+            // Tap target over the ring's centre for the sheet;
+            // Crown focus stays with the control itself.
+            Color.clear
+                .frame(width: 38, height: 28)
+                .contentShape(Rectangle())
+                .onTapGesture { showVolumeSheet = true }
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "Volume level \(engine.volumeLevel) of 10. "
-            + "Rotate Digital Crown or tap for volume controls. "
-            + "Audio route \(engine.routeName.isEmpty ? "Apple Watch Speaker" : engine.routeName)")
-        .accessibilityAdjustableAction { direction in
-            engine.adjustVolumeLevel(
-                by: direction == .increment ? 1 : -1)
-        }
-    }
-
-    private var volumeSymbol: String {
-        if !engine.isSpeakerRoute {
-            return engine.routeName
-                .localizedCaseInsensitiveContains("airpods")
-                ? "airpods" : "headphones"
-        }
-        return VolumeLogic.symbolName(appGain: engine.appVolumeGain)
+            "System volume \(VolumeLogic.percent(engine.systemOutputVolume)) percent. "
+            + "Rotate Digital Crown to change. Tap for volume and quiet mode. "
+            + "Audio route \(engine.routeName.isEmpty ? "Apple Watch Speaker" : engine.routeName)"
+            + (engine.quietMode ? ". Quiet mode on" : ""))
     }
 
     /// 1.25 -> "1.25×", 1.5 -> "1.5×", 2 -> "2×" (%.2g showed 1.2×).
@@ -764,155 +763,83 @@ struct NowPlayingView: View {
     }
 }
 
-/// Compact volume sheet (speaker-tap fallback; crown also works
-/// here). Honest mechanism: this is WaveC app gain capped by
-/// system/route volume — watchOS has no public system-volume
-/// setter for apps. Route switching stays in Control Center;
-/// the sheet shows the current route, never a fake toggle.
+/// Volume sheet (ring-tap fallback; Crown works here too via
+/// the same system control). Shows true system %, route, and
+/// the Quiet mode toggle. No steppers: apps cannot set system
+/// volume programmatically — Crown/Control Center own it.
 struct VolumeSheetView: View {
     @EnvironmentObject private var engine: AudioEngine
-    @FocusState private var crownFocused: Bool
-
-    /// Crown position space (build 9 perceptual curve): the
-    /// crown steps position by VolumeLogic.crownStep
-    /// (1/300, 300 detents/full sweep); gain is
-    /// position^1.5, 4.5x slower than build 8.
-    private var crownVolume: Binding<Double> {
-        Binding(
-            get: { VolumeLogic.crownBindingValue(
-                forGain: engine.appVolumeGain) },
-            set: { engine.applyCrownVolumeInput(
-                requestedGain: VolumeLogic.gain(
-                    forCrownBindingValue: $0)) })
-    }
 
     var body: some View {
-        // No title/Done row: the sheet's system close (X) is the
-        // return path, and a Done capsule clipped under the clock
-        // in screenshot QA. Crown, drag bar, and steppers all
-        // adjust the same app gain.
-        VStack(spacing: 5) {
-            HStack(spacing: 8) {
-                Image(systemName: VolumeLogic.symbolName(
-                    appGain: engine.appVolumeGain))
-                    .font(.system(size: 20, weight: .semibold))
-                    .frame(width: 28)
-                Text("\(engine.volumeLevel)/10")
-                    .font(.system(size: 32, weight: .bold,
-                                  design: .rounded).monospacedDigit())
-            }
-            volumeBar
-            HStack(spacing: 18) {
-                stepper("minus", label: "Volume down") {
-                    engine.adjustVolumeLevel(by: -1)
-                }
-                stepper("plus", label: "Volume up") {
-                    engine.adjustVolumeLevel(by: 1)
-                }
-            }
-            VStack(spacing: 2) {
-                Label(
-                    engine.routeName.isEmpty
-                        ? "Apple Watch Speaker" : engine.routeName,
-                    systemImage: engine.isSpeakerRoute
-                        ? "applewatch" : "airpods")
-                    .font(.caption.bold())
+        VStack(spacing: 6) {
+            SystemVolumeControl(isActive: true)
+                .frame(width: 92, height: 92)
+            Text("\(VolumeLogic.percent(engine.systemOutputVolume))%")
+                .font(.system(size: 30, weight: .bold,
+                              design: .rounded).monospacedDigit())
+                .lineLimit(1)
+            Label(
+                engine.routeName.isEmpty
+                    ? "Apple Watch Speaker" : engine.routeName,
+                systemImage: engine.isSpeakerRoute
+                    ? "applewatch" : "airpods")
+                .font(.caption.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Toggle(isOn: Binding(
+                get: { engine.quietMode },
+                set: { engine.setQuietMode($0) })) {
+                Label("Quiet mode", systemImage: "moon.fill")
+                    .font(.callout)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text("System \(VolumeLogic.percent(engine.systemOutputVolume))% · "
-                     + "Effective ~\(VolumeLogic.percent(engine.effectiveVolume))%")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                if VolumeLogic.isSystemCapped(
-                    appGain: engine.appVolumeGain,
-                    systemVolume: engine.systemOutputVolume) {
-                    Text("At WaveC max — system level caps it.")
-                        .font(.caption2.bold())
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                Text("Route: Control Center.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
+            .tint(.indigo)
+            Text(engine.quietMode
+                 ? "Half of system volume \u{00B7} effective ~\(VolumeLogic.percent(engine.effectiveVolume))%"
+                 : "Crown = system volume.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 40)
+        .padding(.horizontal, 12)
+        .padding(.top, 36)
         .padding(.bottom, 6)
         .ignoresSafeArea(.container, edges: [.top, .bottom])
-        .simultaneousGesture(TapGesture().onEnded {
-            crownFocused = true
-        })
-        .focusable(true)
-        .focused($crownFocused)
-        .digitalCrownRotation(
-            crownVolume, from: 0, through: 1,
-            by: VolumeLogic.crownStep,
-            sensitivity: .low, isContinuous: false,
-            isHapticFeedbackEnabled: true)
-        // Build 11: hide the green system crown/scroll bar
-        // that overlapped the volume HUD (the owner 15:30 PT).
-        .digitalCrownAccessory(.hidden)
-        .focusEffectDisabled()
-        .scrollIndicators(.hidden)
-        .onAppear { crownFocused = true }
-    }
-
-    private var volumeBar: some View {
-        // 10 segmented pills, filled = level; tap a pill to
-        // set that level directly.
-        VolumePills(level: engine.volumeLevel,
-                    pillWidth: 13, pillHeight: 26) { level in
-            engine.setVolumeLevel(level)
-        }
-        .accessibilityLabel("Volume")
-        .accessibilityValue(
-            "Level \(engine.volumeLevel) of 10")
-        .accessibilityAdjustableAction { direction in
-            engine.adjustVolumeLevel(
-                by: direction == .increment ? 1 : -1)
-        }
-    }
-
-    private func stepper(_ symbol: String, label: String,
-                         action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .bold))
-                .frame(width: 52, height: 34)
-                .background(.ultraThinMaterial, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        .onAppear { engine.refreshSystemVolume() }
     }
 }
 
-/// Build 15 segmented volume pills: 10 pills in a row,
-/// filled (pink) up to the current level, dim beyond.
-/// Optional tap-to-set per pill (volume sheet).
-struct VolumePills: View {
-    let level: Int
-    var pillWidth: CGFloat = 10
-    var pillHeight: CGFloat = 14
-    var onTap: ((Int) -> Void)?
+/// The sanctioned watchOS system-volume control (build 20).
+/// WKInterfaceVolumeControl(.local) focused = Digital Crown
+/// moves the real system media volume, in sync with Control
+/// Center / Now Playing / AirPods. Tint matches app pink;
+/// system turns it green while Crown is turning.
+struct SystemVolumeControl: WKInterfaceObjectRepresentable {
+    var isActive: Bool
 
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(VolumeLogic.minLevel...VolumeLogic.maxLevel,
-                    id: \.self) { pill in
-                Capsule()
-                    .fill(pill <= level
-                          ? Color.pink
-                          : Color.white.opacity(0.22))
-                    .frame(width: pillWidth, height: pillHeight)
-                    .contentShape(Rectangle().inset(by: -4))
-                    .onTapGesture { onTap?(pill) }
-            }
+    final class Coordinator {
+        var wasActive = false
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeWKInterfaceObject(
+        context: Self.Context) -> WKInterfaceVolumeControl {
+        let control = WKInterfaceVolumeControl(origin: .local)
+        control.setTintColor(UIColor(red: 1, green: 0.18, blue: 0.33, alpha: 1))
+        return control
+    }
+
+    func updateWKInterfaceObject(
+        _ control: WKInterfaceVolumeControl,
+        context: Self.Context) {
+        // Focus only on the inactive->active edge so Crown
+        // ownership follows the visible pager page/sheet and
+        // never steals home paging or Settings scrolling.
+        if isActive && !context.coordinator.wasActive {
+            control.focus()
         }
+        context.coordinator.wasActive = isActive
     }
 }

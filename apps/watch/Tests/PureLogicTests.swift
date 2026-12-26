@@ -598,262 +598,41 @@ final class PureLogicTests: XCTestCase {
             force: true))
     }
 
-    // Build 7: volume app gain.
+    // Build 20: system volume + Quiet mode gain. Crown moves
+    // the real system volume (WKInterfaceVolumeControl, not
+    // unit-testable); logic here proves gain is exactly 1.0
+    // normally and exactly 0.5 in Quiet mode.
     func testVolumeLogic() {
         XCTAssertEqual(VolumeLogic.clamp(-1), 0)
         XCTAssertEqual(VolumeLogic.clamp(2), 1)
         XCTAssertEqual(VolumeLogic.clamp(0.65), 0.65)
-        XCTAssertEqual(VolumeLogic.clamp(.nan), 1) // default, not mute
+        XCTAssertEqual(VolumeLogic.clamp(.nan), 1)
         XCTAssertEqual(VolumeLogic.clamp(.infinity), 1)
         XCTAssertEqual(VolumeLogic.percent(0), 0)
         XCTAssertEqual(VolumeLogic.percent(0.654), 65)
         XCTAssertEqual(VolumeLogic.percent(1), 100)
+        XCTAssertEqual(VolumeLogic.playerGain(quietMode: false), 1)
+        XCTAssertEqual(VolumeLogic.playerGain(quietMode: true), 0.5)
+        XCTAssertEqual(VolumeLogic.quietGain, 0.5)
         XCTAssertEqual(
-            VolumeLogic.effective(appGain: 0.65, systemVolume: 0.8),
-            0.52, accuracy: 0.0001)
+            VolumeLogic.effective(systemVolume: 0.8,
+                                  quietMode: false), 0.8)
         XCTAssertEqual(
-            VolumeLogic.effective(appGain: 1, systemVolume: 0.3), 0.3)
-        XCTAssertEqual(VolumeLogic.stepped(0.95, by: 0.1), 1)
-        XCTAssertEqual(VolumeLogic.stepped(0.05, by: -0.1), 0)
-        XCTAssertEqual(VolumeLogic.stepped(0.65, by: 0.1), 0.75)
-        // Build 15: no mute level; level 1 is quietest.
-        XCTAssertEqual(VolumeLogic.symbolName(appGain: 0),
+            VolumeLogic.effective(systemVolume: 0.8,
+                                  quietMode: true), 0.4)
+        XCTAssertEqual(
+            VolumeLogic.effective(systemVolume: 0.65,
+                                  quietMode: true),
+            0.325, accuracy: 0.0001)
+        XCTAssertEqual(
+            VolumeLogic.effective(systemVolume: 2,
+                                  quietMode: true), 0.5)
+        XCTAssertEqual(VolumeLogic.symbolName(systemVolume: 0),
+                       "speaker.slash.fill")
+        XCTAssertEqual(VolumeLogic.symbolName(systemVolume: 0.3),
                        "speaker.wave.1.fill")
-        XCTAssertEqual(VolumeLogic.symbolName(appGain: 0.3),
-                       "speaker.wave.1.fill")
-        XCTAssertEqual(VolumeLogic.symbolName(appGain: 0.8),
+        XCTAssertEqual(VolumeLogic.symbolName(systemVolume: 0.8),
                        "speaker.wave.2.fill")
-    }
-
-    // Build 9: crown volume ~300 detents/full sweep (the owner
-    // Dec 25 14:51-14:55 PT: build 8 "still too aggressive",
-    // target "~300 for crown detents"). Build 8: 0.015
-    // position/detent, ~66.7 detents full sweep. Build 9:
-    // exactly 1/300 = 0.003333... position/detent through
-    // the same gain = position^1.5 curve.
-    func testCrownVolumeMapping() {
-        XCTAssertEqual(VolumeLogic.crownStep, 1.0 / 300.0,
-                       accuracy: 0.0000001)
-        XCTAssertEqual(0.015 / VolumeLogic.crownStep, 4.5,
-                       accuracy: 0.0000001)
-        XCTAssertEqual(VolumeLogic.crownFullSweepDetents,
-                       300, accuracy: 0.01)
-        // Endpoints + inverse round-trip.
-        XCTAssertEqual(VolumeLogic.gain(forCrownPosition: 0), 0)
-        XCTAssertEqual(VolumeLogic.gain(forCrownPosition: 1), 1)
-        XCTAssertEqual(VolumeLogic.crownPosition(forGain: 0), 0)
-        XCTAssertEqual(VolumeLogic.crownPosition(forGain: 1), 1)
-        for gain in [0.05, 0.1, 0.3, 0.65, 0.9] {
-            XCTAssertEqual(
-                VolumeLogic.gain(forCrownPosition:
-                    VolumeLogic.crownPosition(forGain: gain)),
-                gain, accuracy: 0.0001)
-        }
-        // Clamp / non-finite safety.
-        XCTAssertEqual(VolumeLogic.gain(forCrownPosition: 2), 1)
-        XCTAssertEqual(VolumeLogic.gain(forCrownPosition: -1), 0)
-        XCTAssertEqual(VolumeLogic.crownPosition(forGain: .nan), 1)
-        // Per-detent gain delta: 4.5x finer than build 8,
-        // finest near low volume (perceptual curve).
-        let low = VolumeLogic.crownDetentGainDelta(fromGain: 0.1)
-        let mid = VolumeLogic.crownDetentGainDelta(fromGain: 0.65)
-        let high = VolumeLogic.crownDetentGainDelta(fromGain: 0.95)
-        XCTAssertEqual(low, 0.00233, accuracy: 0.0002)
-        XCTAssertEqual(mid, 0.00434, accuracy: 0.0002)
-        XCTAssertEqual(high, 0.00492, accuracy: 0.0002)
-        XCTAssertLessThan(low, mid)
-        XCTAssertLessThan(mid, high)
-        // Monotonic across the sweep.
-        var prev = -1.0
-        for i in 0...20 {
-            let g = VolumeLogic.gain(
-                forCrownPosition: Double(i) / 20)
-            XCTAssertGreaterThan(g, prev)
-            prev = g
-        }
-    }
-
-    // Build 12 direction (the owner Dec 25 16:03 PT: "Scroll up
-    // is louder volume. Please fix."). Builds 10-11 inverted
-    // the binding; on his wrist that was backwards. Direct
-    // binding now: physical Crown rotation upward (top of
-    // crown moving up/away) increases the
-    // digitalCrownRotation value, and value up must raise
-    // gain; physical Crown-down decreases value and gain.
-    func testCrownVolumeDirection() {
-        // Binding endpoints direct: 0 = silence, 1 = full.
-        XCTAssertEqual(VolumeLogic.crownBindingValue(forGain: 0), 0)
-        XCTAssertEqual(VolumeLogic.crownBindingValue(forGain: 1), 1)
-        XCTAssertEqual(VolumeLogic.gain(forCrownBindingValue: 0), 0)
-        XCTAssertEqual(VolumeLogic.gain(forCrownBindingValue: 1), 1)
-        // One detent of physical Crown-up rotation (binding
-        // value +step) from mid gain raises gain (louder);
-        // one detent of physical Crown-down rotation
-        // (binding value -step) lowers it (quieter).
-        let start = 0.65
-        let binding = VolumeLogic.crownBindingValue(forGain: start)
-        let physicalCrownUpLouder = VolumeLogic.gain(
-            forCrownBindingValue: binding + VolumeLogic.crownStep)
-        let physicalCrownDownQuieter = VolumeLogic.gain(
-            forCrownBindingValue: binding - VolumeLogic.crownStep)
-        XCTAssertGreaterThan(physicalCrownUpLouder, start)
-        XCTAssertLessThan(physicalCrownDownQuieter, start)
-        // Round-trip; gain increases with binding value.
-        for gain in [0.05, 0.2, 0.65, 0.9] {
-            XCTAssertEqual(
-                VolumeLogic.gain(forCrownBindingValue:
-                    VolumeLogic.crownBindingValue(forGain: gain)),
-                gain, accuracy: 0.0001)
-        }
-        // Horizontal fill anchored left: fraction = gain.
-        XCTAssertEqual(VolumeLogic.horizontalFillFraction(appGain: 0), 0)
-        XCTAssertEqual(VolumeLogic.horizontalFillFraction(appGain: 0.2), 0.2)
-        XCTAssertEqual(VolumeLogic.horizontalFillFraction(appGain: 1), 1)
-        // Horizontal drag: right = louder, left = quieter.
-        XCTAssertEqual(
-            VolumeLogic.gain(forHorizontalDragX: 0, width: 100), 0)
-        XCTAssertEqual(
-            VolumeLogic.gain(forHorizontalDragX: 100, width: 100), 1)
-        XCTAssertEqual(
-            VolumeLogic.gain(forHorizontalDragX: 75, width: 100), 0.75)
-    }
-
-    // Build 12: crown input clamp, no momentum (the owner
-    // Dec 25 16:04 PT). Fast-spin excess delta is discarded
-    // at input, never banked: gain moves only on Crown
-    // input events, so burst-then-stop leaves gain exactly
-    // where the last event put it. Slow detents exact.
-    func testCrownVelocityRateCap() {
-        XCTAssertEqual(VolumeLogic.minFullSweepSeconds, 3.5)
-        let dt = 1.0 / 30.0
-        // Aggressive spin: every event requests full volume
-        // (accelerated delta), 30 events over 1 second.
-        var pos = 0.0
-        for _ in 0..<30 {
-            pos = VolumeLogic.crownInputClampedPosition(
-                current: pos, requested: 1, dt: dt)
-        }
-        // Rate-capped: ~28.6% after 1s of actual rotation,
-        // nowhere near the requested 100%.
-        XCTAssertEqual(pos, 1 / 3.5, accuracy: 0.01)
-        // STOP: no more input events => no further change.
-        // There is no queued target to catch up to; the
-        // discarded remainder never applies. (Simulated
-        // passage of time with zero events changes nothing.)
-        let stoppedAt = pos
-        for _ in 0..<300 {
-            // No applyCrownVolumeInput call happens here;
-            // position is only ever mutated by an event.
-            XCTAssertEqual(pos, stoppedAt)
-        }
-        XCTAssertLessThan(pos, 0.3)
-        // One huge accelerated event after long idle is
-        // capped at 6 detents, not an instant jump.
-        XCTAssertEqual(
-            VolumeLogic.crownInputClampedPosition(
-                current: 0, requested: 1, dt: 60),
-            VolumeLogic.maxCrownDetentsPerInputEvent
-                * VolumeLogic.crownStep,
-            accuracy: 0.000001)
-        // Same-timestamp burst events apply nothing beyond
-        // the first event's allowance (dt=0 => no move).
-        XCTAssertEqual(
-            VolumeLogic.crownInputClampedPosition(
-                current: 0.5, requested: 1, dt: 0), 0.5)
-        // Slow deliberate rotation: one detent per 0.1s
-        // (300 detents = 30s) tracks exactly, no lag added.
-        var slow = 0.0
-        for i in 1...300 {
-            let requested = Double(i) * VolumeLogic.crownStep
-            slow = VolumeLogic.crownInputClampedPosition(
-                current: slow, requested: requested, dt: 0.1)
-            XCTAssertEqual(slow, requested, accuracy: 0.000001)
-        }
-        // Reversal applies immediately in the new direction,
-        // also input-clamped (no momentum to overcome).
-        XCTAssertLessThan(
-            VolumeLogic.crownInputClampedPosition(
-                current: 0.8, requested: 0, dt: dt), 0.8)
-    }
-
-    // Build 15 discrete levels 1-10 (the owner Dec 26
-    // 08:08 PT): segmented pills, ~30 detents/level,
-    // accidental bumps must not change level.
-    func testDiscreteVolumeLevels() {
-        XCTAssertEqual(VolumeLogic.clampLevel(0), 1)
-        XCTAssertEqual(VolumeLogic.clampLevel(11), 10)
-        // Perceptual gain map; level 1 audible, not mute.
-        XCTAssertEqual(VolumeLogic.gain(forLevel: 1),
-                       0.0316, accuracy: 0.001)
-        XCTAssertGreaterThan(VolumeLogic.gain(forLevel: 1), 0)
-        XCTAssertEqual(VolumeLogic.gain(forLevel: 5),
-                       0.354, accuracy: 0.001)
-        XCTAssertEqual(VolumeLogic.gain(forLevel: 7),
-                       0.586, accuracy: 0.001)
-        XCTAssertEqual(VolumeLogic.gain(forLevel: 10), 1)
-        var prev = -1.0
-        for level in 1...10 {
-            let g = VolumeLogic.gain(forLevel: level)
-            XCTAssertGreaterThan(g, prev)
-            prev = g
-            XCTAssertEqual(VolumeLogic.level(forGain: g), level)
-        }
-        // Legacy continuous gains snap to nearest level.
-        XCTAssertEqual(VolumeLogic.level(forGain: 0), 1)
-        XCTAssertEqual(VolumeLogic.level(forGain: 0.65), 8)
-        XCTAssertEqual(VolumeLogic.level(forGain: 1), 10)
-        XCTAssertEqual(VolumeLogic.detentsPerLevel, 30)
-    }
-
-    func testCrownAccidentalBumpNeverChangesLevel() {
-        // A few detents either way: no level step.
-        var acc = CrownLevelAccumulator()
-        XCTAssertEqual(acc.add(detents: 3, now: 0), 0)
-        XCTAssertEqual(acc.add(detents: -2, now: 0.2), 0)
-        XCTAssertEqual(acc.add(detents: 4, now: 0.4), 0)
-        // Repeated bumps minutes apart decay to nothing:
-        // 20 bumps of 5 detents, 60s apart, never a level.
-        var bumps = CrownLevelAccumulator()
-        for i in 0..<20 {
-            XCTAssertEqual(
-                bumps.add(detents: 5, now: Double(i) * 60), 0)
-        }
-        // Sustained deliberate rotation: 30 detents over
-        // ~1s (1 detent/event at 30Hz... capped per event,
-        // use 2 detents/event) steps exactly one level.
-        var deliberate = CrownLevelAccumulator()
-        var steps = 0
-        for i in 0..<20 {
-            steps += deliberate.add(
-                detents: 2, now: Double(i) / 20)
-        }
-        XCTAssertEqual(steps, 1)
-        // And sustained downward rotation steps down once.
-        var down = CrownLevelAccumulator()
-        var downSteps = 0
-        for i in 0..<20 {
-            downSteps += down.add(
-                detents: -2, now: Double(i) / 20)
-        }
-        XCTAssertEqual(downSteps, -1)
-        // Fast spin: huge accelerated deltas are capped at
-        // input; one event can never jump multiple levels.
-        var spin = CrownLevelAccumulator()
-        XCTAssertEqual(spin.add(detents: 500, now: 0), 0)
-        XCTAssertLessThanOrEqual(
-            spin.pendingDetents,
-            VolumeLogic.maxCrownDetentsPerInputEvent)
-    }
-
-    func testSystemCappedHint() {
-        XCTAssertTrue(VolumeLogic.isSystemCapped(
-            appGain: 1, systemVolume: 0.4))
-        XCTAssertFalse(VolumeLogic.isSystemCapped(
-            appGain: 0.65, systemVolume: 0.4))
-        XCTAssertFalse(VolumeLogic.isSystemCapped(
-            appGain: 1, systemVolume: 1))
-        XCTAssertFalse(VolumeLogic.isSystemCapped(
-            appGain: 1, systemVolume: 0.995))
     }
 
     // Build 8: Settings crown row-stepping.

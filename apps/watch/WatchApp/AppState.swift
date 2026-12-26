@@ -300,19 +300,20 @@ final class AppState: ObservableObject {
             || MockSeed.screen == "nowmuted"
             || MockSeed.screen == "nowvolumecap"
             || MockSeed.screen == "nowvolumelow"
-            || MockSeed.screen == "nowvolumehigh" {
+            || MockSeed.screen == "nowvolumehigh"
+            || MockSeed.screen == "nowquiet"
+            || MockSeed.screen == "settings-quiet" {
+            // Build 20 system-volume states: low/muted 5%,
+            // mid 65%, high 95%; nowquiet = 65% system with
+            // Quiet mode on (effective ~33%).
             engine.seedMockVolume(
-                // Build 15 exact discrete levels: low=1,
-                // mid=7, high/cap=10 (nowmuted legacy = 1).
-                appGain: MockSeed.screen == "nowmuted"
+                systemVolume: MockSeed.screen == "nowmuted"
                         || MockSeed.screen == "nowvolumelow"
-                    ? VolumeLogic.gain(forLevel: 1)
-                    : MockSeed.screen == "nowvolumecap"
-                        || MockSeed.screen == "nowvolumehigh"
-                    ? VolumeLogic.gain(forLevel: 10)
-                    : VolumeLogic.gain(forLevel: 7),
-                systemVolume: MockSeed.screen == "nowvolumecap"
-                    ? 0.4 : 0.8)
+                    ? 0.05
+                    : MockSeed.screen == "nowvolumehigh"
+                    ? 0.95 : 0.65,
+                quietMode: MockSeed.screen == "nowquiet"
+                    || MockSeed.screen == "settings-quiet")
         }
         if MockSeed.screen == "nowerror" {
             engine.seedMockPlaybackError(

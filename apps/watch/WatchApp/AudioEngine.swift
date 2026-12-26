@@ -45,34 +45,27 @@ final class AudioEngine: NSObject, ObservableObject {
     @Published var shuffleOn = Prefs.shuffleOn
     @Published var repeatMode = RepeatMode(rawValue: Prefs.repeatMode) ?? .off
     @Published private(set) var podcastSpeed: Double = 1
-    /// App gain (AVPlayer.volume), persisted, default 1.0. This
-    /// is NOT system volume: watchOS gives apps no public
-    /// system-volume setter (outputVolume is read-only,
-    /// MPVolumeView unavailable), so gain is capped by the
-    /// system/route level. Crown on Now Playing adjusts this.
-    /// Build 15: discrete levels 1-10. A legacy continuous
-    /// stored gain snaps to the nearest level at launch so
-    /// the pill UI is always exact.
-    @Published private(set) var appVolumeGain: Double =
-        VolumeLogic.gain(
-            forLevel: VolumeLogic.level(
-                forGain: Prefs.appVolumeGain))
-
-    var volumeLevel: Int {
-        VolumeLogic.level(forGain: appVolumeGain)
-    }
-    /// Read-only system/route output volume, observed so the
-    /// volume sheet/HUD can show an honest effective level and
-    /// stay truthful across speaker <-> AirPods route changes.
+    /// Quiet mode (build 20): the one deliberate exception to
+    /// pure system-volume sync. Off = player gain 1.0, Crown
+    /// moves the real system volume and every surface agrees.
+    /// On = gain 0.5 (half of system) for night/sleep.
+    @Published private(set) var quietMode = Prefs.quietMode
+    /// Read-only system/route output volume (KVO + poll while
+    /// Now Playing is visible; KVO can lag when the session is
+    /// inactive). Drives the HUD/sheet percentage.
     @Published private(set) var systemOutputVolume: Double = 1
     /// Honest playback failure for Now Playing (stream failed
     /// after re-sign/watchdog recovery). Cleared on new load /
     /// successful resume; never a silent stuck pause icon.
     @Published private(set) var playbackError: String?
 
+    var playerGain: Double {
+        VolumeLogic.playerGain(quietMode: quietMode)
+    }
+
     var effectiveVolume: Double {
-        VolumeLogic.effective(appGain: appVolumeGain,
-                              systemVolume: systemOutputVolume)
+        VolumeLogic.effective(systemVolume: systemOutputVolume,
+                              quietMode: quietMode)
     }
 
     /// Podcast episode finished (mark played + sync flush upstream).
@@ -114,9 +107,9 @@ final class AudioEngine: NSObject, ObservableObject {
     override init() {
         super.init()
         player.automaticallyWaitsToMinimizeStalling = true
-        player.volume = Float(appVolumeGain)
+        player.volume = Float(playerGain)
         configureSession()
-        updateSystemVolume()
+        refreshSystemVolume()
         configureRemoteCommands()
         observePlayer()
         observeSessionNotifications()
@@ -155,11 +148,15 @@ final class AudioEngine: NSObject, ObservableObject {
         if mode == .podcast { podcastSpeed = 1.25 }
     }
 
-    /// Screenshot matrix: volume HUD / sheet / error states.
-    func seedMockVolume(appGain: Double, systemVolume: Double) {
-        appVolumeGain = VolumeLogic.clamp(appGain)
+    /// Screenshot matrix: volume HUD / sheet states. Mock
+    /// override pins the displayed system volume so the poll
+    /// fallback cannot overwrite the seeded percentage.
+    private var mockVolumePinned = false
+    func seedMockVolume(systemVolume: Double, quietMode: Bool) {
+        mockVolumePinned = true
+        self.quietMode = quietMode
         systemOutputVolume = VolumeLogic.clamp(systemVolume)
-        player.volume = Float(appVolumeGain)
+        player.volume = Float(playerGain)
     }
 
     func seedMockPlaybackError(_ message: String?) {
@@ -179,65 +176,28 @@ final class AudioEngine: NSObject, ObservableObject {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         routeName = outputs.first?.portName ?? ""
         isSpeakerRoute = outputs.contains { $0.portType == .builtInSpeaker }
-        updateSystemVolume()
+        refreshSystemVolume()
     }
 
-    private func updateSystemVolume() {
+    /// Refresh displayed system volume from the session.
+    /// Called on route change, KVO, and polled while Now
+    /// Playing is visible (KVO delivery can lag).
+    func refreshSystemVolume() {
+#if DEBUG
+        if mockVolumePinned { return }
+#endif
         let value = Double(AVAudioSession.sharedInstance().outputVolume)
         if value.isFinite {
             systemOutputVolume = VolumeLogic.clamp(value)
         }
     }
 
-    /// Level entry point (sheet pills/steppers/accessibility).
-    /// Applies immediately mid-playback, persists. Level 1 is
-    /// the floor (quietest audible, not mute).
-    func setVolumeLevel(_ level: Int) {
-        crownAccumulator.reset()
-        lastCrownInputAt = ProcessInfo.processInfo.systemUptime
-        let gain = VolumeLogic.gain(forLevel: level)
-        appVolumeGain = gain
-        player.volume = Float(gain)
-        Prefs.appVolumeGain = gain
-    }
-
-    func adjustVolumeLevel(by steps: Int) {
-        setVolumeLevel(volumeLevel + steps)
-    }
-
-    /// Crown input (build 15 discrete levels): the binding
-    /// still steps in 1/300 position detents, but detents
-    /// only accumulate (with decay) toward the next level —
-    /// ~30 detents per level, incidental bumps decay to
-    /// nothing, fast-spin excess is discarded at input
-    /// (build 12 no-momentum rule). Gain changes only in
-    /// whole levels, one at a time.
-    private var lastCrownInputAt: TimeInterval?
-    private var crownAccumulator = CrownLevelAccumulator()
-    /// Last binding position seen, to derive signed detents.
-    private var lastCrownBindingPosition: Double?
-
-    func applyCrownVolumeInput(requestedGain: Double) {
-        let now = ProcessInfo.processInfo.systemUptime
-        lastCrownInputAt = now
-        let reqPos = VolumeLogic.crownPosition(
-            forGain: requestedGain)
-        let basePos = lastCrownBindingPosition
-            ?? VolumeLogic.crownPosition(forGain: appVolumeGain)
-        lastCrownBindingPosition = reqPos
-        let detents = (reqPos - basePos) / VolumeLogic.crownStep
-        let steps = crownAccumulator.add(detents: detents, now: now)
-        guard steps != 0 else { return }
-        let next = VolumeLogic.clampLevel(volumeLevel + steps)
-        guard next != volumeLevel else { return }
-        let gain = VolumeLogic.gain(forLevel: next)
-        appVolumeGain = gain
-        player.volume = Float(gain)
-        Prefs.appVolumeGain = gain
-        // Re-anchor the binding at the new level so further
-        // rotation measures detents from here.
-        lastCrownBindingPosition = VolumeLogic.crownPosition(
-            forGain: gain)
+    /// Quiet mode toggle (Settings). Applies live mid-playback
+    /// and persists; default off.
+    func setQuietMode(_ on: Bool) {
+        quietMode = on
+        Prefs.quietMode = on
+        player.volume = Float(playerGain)
     }
 
     // Speaker is first-class (the owner uses it ~half the time), but
@@ -255,7 +215,7 @@ final class AudioEngine: NSObject, ObservableObject {
             .publisher(for: \.outputVolume)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                Task { @MainActor in self?.updateSystemVolume() }
+                Task { @MainActor in self?.refreshSystemVolume() }
             }
             .store(in: &cancellables)
         let center = NotificationCenter.default
@@ -349,7 +309,7 @@ final class AudioEngine: NSObject, ObservableObject {
         currentIndex = index
         current = entries[index]
         playbackError = nil
-        player.volume = Float(appVolumeGain)
+        player.volume = Float(playerGain)
         position = startAt
         duration = entries[index].durationSec ?? 0
         lastProgressReport = -10

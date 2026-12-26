@@ -5,7 +5,7 @@
 #
 # Runs, on the watch simulator:
 #   1. Unit tests (pure logic: gesture arbitration rules,
-#      volume levels/bump decay, sync merge, telemetry).
+#      quiet-mode gain, sync merge, telemetry).
 #   2. UI gesture-injection tests (UITests/): real injected
 #      tap / vertical drag scroll / row swipe / edge swipe
 #      against the DEBUG mock seed, asserting visible
@@ -58,6 +58,13 @@ echo "== Stage 2: UI gesture injection =="
 # persisted across gate runs flips Mark played/unplayed and
 # makes the suite order-dependent (build 18 gate flake).
 GATE_APP="$DD/Build/Products/Debug-watchsimulator/WaveC Watch App.app"
+# A failed build can leave a stale bundle in DD / old app on
+# the simulator; screenshots of that are not evidence.
+if [ $FAIL -ne 0 ]; then
+  row "Screenshot matrix captured" UNPROVEN \
+    "earlier stage failed; stale-app screenshots not evidence"
+  APP=""
+fi
 GATE_BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" \
   "$GATE_APP/Info.plist" 2>/dev/null)
 [ -n "$GATE_BUNDLE" ] && xcrun simctl uninstall "$UDID" "$GATE_BUNDLE" >/dev/null 2>&1
@@ -89,13 +96,21 @@ fi
 
 echo "== Stage 3: screenshot matrix =="
 APP="$DD/Build/Products/Debug-watchsimulator/WaveC Watch App.app"
+# A failed build can leave a stale bundle in DD / old app on
+# the simulator; screenshots of that are not evidence.
+if [ $FAIL -ne 0 ]; then
+  row "Screenshot matrix captured" UNPROVEN \
+    "earlier stage failed; stale-app screenshots not evidence"
+  APP=""
+fi
 BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" \
   "$APP/Info.plist" 2>/dev/null)
-if [ -d "$APP" ] && [ -n "$BUNDLE" ]; then
+if [ -n "$APP" ] && [ -d "$APP" ] && [ -n "$BUNDLE" ]; then
   xcrun simctl install "$UDID" "$APP" >/dev/null 2>&1
   SHOTS=0
   for screen in music playlist podcasts podcasts-mid podcasts-shows \
       show nowplaying nowpaused nowpodcast nowvolume nowvolumesheet \
+      nowquiet settings-quiet \
       settings settings-diag comp0 comp25 comp50 comp95 \
       comppaused compidle compaod comprect; do
     xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null; sleep 1
@@ -108,17 +123,36 @@ if [ -d "$APP" ] && [ -n "$BUNDLE" ]; then
     fi
   done
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null
-  if [ $SHOTS -ge 20 ]; then
+  if [ $SHOTS -ge 22 ]; then
     row "Screenshot matrix captured" PASS \
       "$SHOTS screens in $OUT — operator must inspect each"
   else
     row "Screenshot matrix captured" FAIL "only $SHOTS screens"
   fi
-else
+elif [ -n "$APP" ]; then
   row "Screenshot matrix captured" UNPROVEN "app bundle not found"
 fi
 
-echo "== Stage 4: complication structure =="
+echo "== Stage 4: volume structure =="
+# Build 20: Crown must own the real system volume via
+# WKInterfaceVolumeControl(.local); discrete app-gain levels
+# must be gone. Crown rotation itself has no simulator
+# injection API, so the wrist check (Crown moves system %,
+# Control Center agrees) is operator/Jimmy proof, recorded
+# in the ship report — this row proves structure only.
+if grep -q "WKInterfaceVolumeControl(origin: .local)" \
+     WatchApp/ViewsMusic.swift \
+   && grep -q "quietMode" WatchApp/AudioEngine.swift \
+   && ! grep -rq "appVolumeGain\|VolumePills\|gain(forLevel" \
+        WatchApp/; then
+  row "System volume control + Quiet mode" PASS \
+    "WKInterfaceVolumeControl(.local); no app-gain levels; Crown wrist-proof in report"
+else
+  row "System volume control + Quiet mode" FAIL \
+    "system control missing or app-gain levels remain"
+fi
+
+echo "== Stage 5: complication structure =="
 # Build 14-17 bug: mock harness drew a bezel arc while the
 # shipped widget drew a ring around the logo — progress
 # invisible on-wrist, screenshots green. The shipped corner

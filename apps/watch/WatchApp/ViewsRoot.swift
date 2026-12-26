@@ -249,7 +249,8 @@ struct RootView: View {
                 || MockSeed.screen == "nowmuted"
                 || MockSeed.screen == "nowvolumecap"
                 || MockSeed.screen == "nowvolumelow"
-                || MockSeed.screen == "nowvolumehigh")
+                || MockSeed.screen == "nowvolumehigh"
+                || MockSeed.screen == "nowquiet")
 #else
         return false
 #endif
@@ -699,6 +700,7 @@ struct SettingsView: View {
     @EnvironmentObject private var downloads: DownloadManager
     @EnvironmentObject private var podcasts: PodcastStore
     @EnvironmentObject private var artworkCache: ArtworkCacheStore
+    @EnvironmentObject private var engine: AudioEngine
     @State private var autoCache = Prefs.autoCacheLibrary
     @State private var telemetryOn = Telemetry.optedIn
     @State private var confirmUnpair = false
@@ -716,7 +718,8 @@ struct SettingsView: View {
         ids += ["set-autocache", "set-refresh", "artwork-cache",
                 "set-clear-artwork"]
         if library.refreshError != nil { ids.append("set-error") }
-        ids += ["set-shows", "set-episode-cache", "set-telemetry"]
+        ids += ["set-shows", "set-episode-cache", "set-quiet",
+                "set-telemetry"]
         if state.config != nil { ids.append("set-pairing") }
         ids.append("set-unpair")
         return ids
@@ -805,6 +808,22 @@ struct SettingsView: View {
                     }
                     .id("set-episode-cache")
                 }
+                Section("Playback") {
+                    // Quiet mode (build 20): gain 0.5 of system
+                    // volume for night/sleep. Crown still moves
+                    // the real system volume; this only halves
+                    // WaveC's output under it. Default off.
+                    Toggle(isOn: Binding(
+                        get: { engine.quietMode },
+                        set: { engine.setQuietMode($0) })) {
+                        Label("Quiet mode", systemImage: "moon.fill")
+                    }
+                    .tint(.indigo)
+                    .id("set-quiet")
+                    Text("Half of system volume, for night listening.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 Section("Diagnostics") {
                     // Default on (build 14): events go only to
                     // the household's own backend. Explicit off
@@ -874,7 +893,8 @@ struct SettingsView: View {
                 if MockSeed.isEnabled {
                     let target: Double? =
                         MockSeed.screen == "settings-artwork" ? nil
-                        : MockSeed.screen == "settings-diag" ? 0.88
+                        : MockSeed.screen == "settings-diag" ? 0.92
+                        : MockSeed.screen == "settings-quiet" ? 0.66
                         : MockSeed.screen == "settings-mid" ? 0.5
                         : MockSeed.screen == "settings-bottom" ? 1
                         : nil

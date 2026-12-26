@@ -44,7 +44,7 @@ evidence at each gate.
 | --- | --- | --- |
 | Backend | `backend/` | Single-tenant Cloudflare Worker + Durable Object + R2 bucket. Pairing, scoped device tokens, library/media serving with signed URLs, podcast sync, remote commands. Runs in **your** Cloudflare account; free tier is enough for a household. |
 | Phone app | `apps/phone/` | Expo / React Native iOS app. The admin surface: claim the backend, approve/revoke devices, manage profiles, browse and play the library, podcasts with offline downloads. |
-| Watch app | `apps/watch/` | Standalone SwiftUI watchOS app (not a phone companion). Streams/downloads music and podcasts with no phone present; pairs by reverse pairing approved on the admin phone. |
+| Watch app | `apps/watch/` | Standalone SwiftUI watchOS app (not a phone companion). Streams/downloads music and podcasts with no phone present; pairs by reverse pairing approved on the admin phone. The Digital Crown controls system volume directly; optional Quiet mode plays at half system volume. |
 | Shared protocol | `shared/` | Pairing payload and wire-protocol types shared by clients and backend. |
 | TV example | `examples/tv/` | **Example extension, unsupported.** A reference TV client showing how to build another surface on the same backend. Not part of the supported core; no release, compatibility, or support promise. |
 

@@ -138,7 +138,7 @@ echo "== Stage 4: volume structure =="
 # WKInterfaceVolumeControl(.local); discrete app-gain levels
 # must be gone. Crown rotation itself has no simulator
 # injection API, so the wrist check (Crown moves system %,
-# Control Center agrees) is operator/Jimmy proof, recorded
+# Control Center agrees) is operator proof, recorded
 # in the ship report — this row proves structure only.
 if grep -q "WKInterfaceVolumeControl(origin: .local)" \
      WatchApp/ViewsMusic.swift \

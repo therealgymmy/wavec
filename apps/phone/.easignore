@@ -1,0 +1,6 @@
+library-inbox/
+docs/
+scripts/
+tests/
+.github/
+dist/

@@ -1,0 +1,9 @@
+# Example systemd *user* unit: process the video download queue.
+# Adjust paths to your clone / media root (see wavec-tv.service).
+[Unit]
+Description=WaveC TV video download queue (example)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/wavec-tv/env
+ExecStart=/usr/bin/python3 %h/wavec/examples/tv/server/wavec-download queue

@@ -1,0 +1,93 @@
+{
+  "expo": {
+    "android": {
+      "package": "com.example.wavec",
+      "permissions": [
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.INTERNET",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "extra": {
+      "note": "No backend secret is embedded; pairing token lives in Keychain. Personal identifiers (bundle ID, Expo owner/project) live in gitignored local.config.json \u2014 see local.config.example.json.",
+      "eas": {
+        "projectId": "00000000-0000-0000-0000-000000000000"
+      }
+    },
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.example.wavec",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "audio",
+          "remote-notification"
+        ],
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "supportsTablet": false,
+      "buildNumber": "4",
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png",
+        "tinted": "./assets/icon-tinted.png"
+      }
+    },
+    "name": "WaveC",
+    "orientation": "portrait",
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true,
+          "enableBackgroundRecording": false,
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "mode": "production",
+          "enableBackgroundRemoteNotifications": true
+        }
+      ],
+      "expo-updates",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#17100C",
+          "dark": {
+            "backgroundColor": "#17100C",
+            "image": "./assets/splash-icon.png"
+          },
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain"
+        }
+      ],
+      "expo-file-system",
+      "expo-document-picker",
+      "expo-asset",
+      "expo-secure-store"
+    ],
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "scheme": "wavec",
+    "slug": "wavec",
+    "updates": {
+      "checkAutomatically": "ON_LOAD",
+      "enabled": true,
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      },
+      "url": "https://u.expo.dev/00000000-0000-0000-0000-000000000000"
+    },
+    "userInterfaceStyle": "dark",
+    "version": "1.0.0"
+  }
+}

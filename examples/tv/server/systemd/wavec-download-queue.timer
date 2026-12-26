@@ -1,0 +1,10 @@
+[Unit]
+Description=Process WaveC TV video download queue every 2 minutes (example)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+Unit=wavec-download-queue.service
+
+[Install]
+WantedBy=timers.target

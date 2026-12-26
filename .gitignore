@@ -1,0 +1,60 @@
+# WaveC root ignore rules. Component .gitignore files add their own.
+# Rule zero: no secrets, no personal config, no media in git.
+
+# Local generated config (household identity; no secrets, still private)
+wavec.config.json
+apps/phone/local.config.json
+*.local.json
+
+# NOTE: scripts/configure.sh --apply also patches two TRACKED files
+# (backend/wrangler.toml, apps/watch/project.yml) with this household's
+# worker/bucket/instance name and bundle IDs/team. .gitignore cannot
+# untrack them, so after --apply they are local-only: never commit the
+# patched versions. Keep git quiet about them locally with:
+#   git update-index --skip-worktree backend/wrangler.toml apps/watch/project.yml
+# (undo with --no-skip-worktree). CI fails if a configured copy is pushed.
+
+# Secrets / credentials — never commit, in any component
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+credentials.json
+*token*.json
+*secret*.txt
+
+# Node / Expo / wrangler
+node_modules/
+.expo/
+dist/
+.wrangler/
+coverage/
+
+# Xcode / Swift / XcodeGen output
+DerivedData/
+*.xcuserstate
+xcuserdata/
+apps/watch/*.xcodeproj/
+build/
+
+# Media library files (user-supplied; belongs in your R2 bucket)
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.wav
+*.ogg
+media/
+library/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

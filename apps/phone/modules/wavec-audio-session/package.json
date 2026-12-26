@@ -1,0 +1,9 @@
+{
+  "name": "wavec-audio-session",
+  "version": "0.1.0",
+  "description": "Forces AVAudioSession playback category at native module creation and exposes session diagnostics",
+  "main": "src/index.ts",
+  "license": "MIT",
+  "author": "WaveC contributors",
+  "homepage": "https://example.com/wavec"
+}

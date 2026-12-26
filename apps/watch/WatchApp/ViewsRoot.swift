@@ -1,0 +1,1252 @@
+import SwiftUI
+import UIKit
+
+/// Build 7 navigation (the owner Dec 25, 13:07 PT): "Scrolling goes
+/// between music, podcast. Swipe to the right is now playing.
+/// Swipe to the left is setting."
+///
+/// Implemented literally by finger direction:
+/// - Center/home: Music + Podcasts in a vertical-page TabView.
+///   Digital Crown scrolling switches sections with system
+///   boundary behavior (crown scrolls a long list, pages at its
+///   edge; system page indicator by the crown + titles + bottom
+///   indicator show where you are). Lists stay touch-scrollable.
+/// - Swipe RIGHT from home root -> Now Playing; swipe LEFT
+///   there returns home. Crown on Now Playing = volume.
+/// - Swipe LEFT from home root -> Settings; swipe RIGHT there
+///   returns home. Crown scrolls Settings.
+/// Spatial order: Now Playing | Home | Settings.
+/// Playlist/show detail pushes stay inside their section stack:
+/// pager swipes act only at section roots, so detail keeps
+/// native swipe-back and row swipe-actions (download etc. never
+/// page). Returning from Now Playing reveals the exact list and
+/// scroll position left behind (home stays mounted).
+/// Interpretation flagged in report: "swipe right" = finger
+/// moves right. Bottom indicator buttons are a tap fallback.
+struct RootView: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var engine: AudioEngine
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var podcasts: PodcastStore
+    @State private var page: WaveCPage = RootView.initialPage
+    @State private var homeSection: HomeSection =
+        RootView.initialSection
+    @State private var musicPath: [MusicRoute] = []
+    @State private var podcastPath: [PodcastRoute] = []
+    @State private var dragOffset: CGFloat = 0
+    @State private var suppressPager = false
+    /// Build 11: true while a touch that started on a root row
+    /// with swipe actions (Recent Episodes) is in flight, plus a
+    /// short tail after release. The row claims the touch at
+    /// minimumDistance 0, before the pager's 18pt threshold, so
+    /// revealing download/mark-played never slides the page.
+    @State private var rowOwnsTouch = false
+    @State private var didInitialLanding = false
+    @State private var showPageLabel = true
+    @State private var pageLabelHideTask: Task<Void, Never>?
+    @State private var showPagerHints: Bool = {
+#if DEBUG
+        if MockSeed.isEnabled {
+            return MockSeed.screen == "music-hints"
+                || MockSeed.screen == "podcasts-hints"
+        }
+#endif
+        return !Prefs.pagerHintsSeen
+    }()
+
+    private static var initialPage: WaveCPage {
+#if DEBUG
+        if PlayStateSelfTest.isEnabled { return .nowPlaying }
+        if MockSeed.isEnabled {
+            if MockSeed.screen.hasPrefix("settings") { return .settings }
+            if MockSeed.screen.hasPrefix("now") { return .nowPlaying }
+            return .home
+        }
+#endif
+        return .home
+    }
+
+    private static var initialSection: HomeSection {
+#if DEBUG
+        if MockSeed.isEnabled,
+           ["podcasts", "podcasts-hints", "show",
+             "podcasts-mid", "podcasts-shows", "podcasts-swipe"]
+               .contains(MockSeed.screen) {
+            return .podcasts
+        }
+#endif
+        return .music
+    }
+
+    var body: some View {
+#if DEBUG
+        if MockSeed.isEnabled && MockSeed.screen.hasPrefix("comp") {
+            ComplicationPreviewView(screen: MockSeed.screen)
+        } else {
+            mainContent
+        }
+#else
+        mainContent
+#endif
+    }
+
+    @ViewBuilder
+    private var mainContent: some View {
+        if state.isPaired {
+            pairedContent
+        } else {
+            PairingView()
+        }
+    }
+
+    @ViewBuilder
+    private var pairedContent: some View {
+#if DEBUG
+        if MockSeed.isEnabled && ["playlist", "playlistartoffline"].contains(MockSeed.screen),
+           let playlist = library.playlists.first {
+            NavigationStack {
+                TrackListView(
+                    title: playlist.title,
+                    tracks: library.tracks(in: playlist),
+                    coverIdentity: library
+                        .coverArtworkIdentity(for: playlist),
+                    coverUrl: library.coverArtworkUrl(for: playlist),
+                    coverData: library.coverArtworkData(for: playlist),
+                    onPlayTrack: { track in
+                        state.playPlaylist(playlist, startAt: track.id)
+                    },
+                    onPlayPlaylist: { state.playPlaylist(playlist) })
+            }
+        } else if MockSeed.isEnabled && MockSeed.screen == "show",
+                  let show = podcasts.shows.first {
+            NavigationStack { ShowDetailView(show: show) }
+        } else {
+            pager
+        }
+#else
+        pager
+#endif
+    }
+
+    private var isHomeRoot: Bool {
+        switch homeSection {
+        case .music: return musicPath.isEmpty
+        case .podcasts: return podcastPath.isEmpty
+        }
+    }
+
+    private var pager: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            ZStack {
+                NowPlayingView(
+                    isActive: page == .nowPlaying,
+                    onBack: { go(to: .home) },
+                    suppressPager: $suppressPager,
+                    forceVolumeHUD: forceVolumeHUD,
+                    forceVolumeSheet: forceVolumeSheet)
+                    .offset(x: offset(for: .nowPlaying, width: width))
+                    .disabled(page != .nowPlaying)
+                    .allowsHitTesting(page == .nowPlaying)
+                    .accessibilityHidden(page != .nowPlaying)
+
+                TabView(selection: $homeSection) {
+                    MusicHomeView(path: $musicPath)
+                        .tag(HomeSection.music)
+                    PodcastsHomeView(path: $podcastPath,
+                                     rowOwnsTouch: $rowOwnsTouch)
+                        .tag(HomeSection.podcasts)
+                }
+                .tabViewStyle(.verticalPage)
+                // Pager geometry is full-screen (below) so Now
+                // Playing gets full height; home/settings keep
+                // safe-area height, centered between clock/dots.
+                .frame(width: width,
+                       height: max(geo.size.height
+                                   - geo.safeAreaInsets.top
+                                   - geo.safeAreaInsets.bottom - 12, 1))
+                .offset(x: offset(for: .home, width: width), y: -6)
+                .disabled(page != .home)
+                .allowsHitTesting(page == .home)
+                .accessibilityHidden(page != .home)
+
+                SettingsView(isActive: page == .settings)
+                    .frame(width: width,
+                           height: max(geo.size.height
+                                       - geo.safeAreaInsets.top
+                                       - geo.safeAreaInsets.bottom - 12, 1))
+                    .offset(x: offset(for: .settings, width: width),
+                            y: -6)
+                    .disabled(page != .settings)
+                    .allowsHitTesting(page == .settings)
+                    .accessibilityHidden(page != .settings)
+
+                if page == .home && isHomeRoot && showPagerHints {
+                    pagerEdgeHints
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .simultaneousGesture(pagerGesture(width: width))
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 3) {
+                    if showPageLabel {
+                        pageIndicator
+                            .transition(.opacity.combined(
+                                with: .move(edge: .bottom)))
+                    }
+                    pageDots
+                }
+                .padding(.bottom, 3)
+            }
+        }
+        // Full-screen pager: safe-area height (~189pt) clips Now
+        // Playing's secondary row; the old vertical TabView gave
+        // it the full 251pt. Home/settings re-inset above.
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
+        .onAppear {
+            flashPageLabel()
+            guard !didInitialLanding else { return }
+            didInitialLanding = true
+#if DEBUG
+            // Mock seed always loads a queue for Now Playing
+            // screens; home/settings mock screens must stay put.
+            if MockSeed.isEnabled || PlayStateSelfTest.isEnabled {
+                return
+            }
+#endif
+            // Relaunch/reopen with a live queue (background
+            // playback) lands on Now Playing; otherwise home.
+            if engine.current != nil, page == .home {
+                page = NavigationLogic.landingPage(
+                    hasQueue: true, openedFromComplication: false)
+            }
+        }
+        .onChange(of: state.nowPlayingRequest) { _, _ in
+            go(to: .nowPlaying)
+        }
+        .onChange(of: page) { _, _ in flashPageLabel() }
+        .onChange(of: homeSection) { _, _ in flashPageLabel() }
+        .onOpenURL { url in
+            // Complication tap (wavecwatch://nowplaying|home).
+            // Re-check for a real queue: a stale snapshot must
+            // never land on empty Now Playing.
+            if url.host == "nowplaying" {
+                go(to: NavigationLogic.landingPage(
+                    hasQueue: engine.current != nil,
+                    openedFromComplication: true))
+            } else if url.host == "settings" {
+                go(to: .settings)
+            } else {
+                go(to: .home)
+            }
+        }
+    }
+
+    private var forceVolumeHUD: Bool {
+#if DEBUG
+        return MockSeed.isEnabled
+            && (MockSeed.screen == "nowvolume"
+                || MockSeed.screen == "nowmuted"
+                || MockSeed.screen == "nowvolumecap"
+                || MockSeed.screen == "nowvolumelow"
+                || MockSeed.screen == "nowvolumehigh")
+#else
+        return false
+#endif
+    }
+
+    private var forceVolumeSheet: Bool {
+#if DEBUG
+        return MockSeed.isEnabled
+            && MockSeed.screen == "nowvolumesheet"
+#else
+        return false
+#endif
+    }
+
+    private func offset(for target: WaveCPage, width: CGFloat) -> CGFloat {
+        CGFloat(target.rawValue - page.rawValue) * width + dragOffset
+    }
+
+    private func go(to target: WaveCPage) {
+        if target == .home, state.playbackNotice?.isError == true {
+            state.clearPlaybackNotice()
+        }
+        if target != .home {
+            Prefs.pagerHintsSeen = true
+            showPagerHints = false
+        }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+            page = target
+            dragOffset = 0
+        }
+    }
+
+    private func pagerGesture(width: CGFloat) -> some Gesture {
+        // Global coordinates so touch origin can be classified
+        // against the screen edge zones (build 12): an
+        // edge-origin swipe pages even over Recent Episode
+        // rows; a row-content-origin swipe stays with the row.
+        DragGesture(minimumDistance: 18, coordinateSpace: .global)
+            .onChanged { value in
+                let edgeOrigin = NavigationLogic.isEdgeOrigin(
+                    startX: Double(value.startLocation.x),
+                    width: Double(width))
+                guard !suppressPager,
+                      !rowOwnsTouch || edgeOrigin else {
+                    dragOffset = 0
+                    return
+                }
+                if page == .home, !isHomeRoot {
+                    dragOffset = 0
+                    return
+                }
+                let x = value.translation.width
+                let y = value.translation.height
+                // Vertical list scrolling never drags the pager.
+                guard abs(x) >= abs(y) * 1.2 else {
+                    dragOffset = 0
+                    return
+                }
+                switch page {
+                case .nowPlaying:
+                    dragOffset = min(0, max(-width, x))
+                case .home:
+                    dragOffset = min(width, max(-width, x))
+                case .settings:
+                    dragOffset = min(width, max(0, x))
+                }
+            }
+            .onEnded { value in
+                let edgeOrigin = NavigationLogic.isEdgeOrigin(
+                    startX: Double(value.startLocation.x),
+                    width: Double(width))
+                guard !suppressPager,
+                      !rowOwnsTouch || edgeOrigin else {
+                    withAnimation(.spring(
+                        response: 0.32, dampingFraction: 0.88)) {
+                        dragOffset = 0
+                    }
+                    return
+                }
+                let target = NavigationLogic.pageAfterSwipe(
+                    current: page, isHomeRoot: isHomeRoot,
+                    translationX: Double(value.translation.width),
+                    translationY: Double(value.translation.height),
+                    predictedEndTranslationX: Double(
+                        value.predictedEndTranslation.width),
+                    rowOwnsTouch: rowOwnsTouch,
+                    touchStartedAtEdge: edgeOrigin)
+                go(to: target)
+            }
+    }
+
+    /// First-run edge hints (until first successful page):
+    /// left edge = swipe right for Now Playing, right edge =
+    /// swipe left for Settings. Non-interactive, narrow.
+    private var pagerEdgeHints: some View {
+        HStack {
+            VStack(spacing: 3) {
+                Image(systemName: "chevron.right")
+                Image(systemName: "play.fill")
+            }
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 15, height: 46)
+            .background(Color.pink.opacity(0.55),
+                        in: Capsule())
+            Spacer()
+            VStack(spacing: 3) {
+                Image(systemName: "gearshape.fill")
+                Image(systemName: "chevron.left")
+            }
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 15, height: 46)
+            .background(Color.white.opacity(0.20),
+                        in: Capsule())
+        }
+        .padding(.horizontal, 1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Bottom page indicator + tap fallback. Center label is the
+    /// current home section (Music/Podcasts crown paging).
+    private var pageIndicator: some View {
+        HStack(spacing: 4) {
+            indicatorButton(
+                symbol: "play.fill", label: "Now Playing",
+                selected: page == .nowPlaying) {
+                go(to: .nowPlaying)
+            }
+            Button {
+                go(to: .home)
+            } label: {
+                Label(
+                    homeSection == .music ? "Music" : "Podcasts",
+                    systemImage: homeSection == .music
+                        ? "music.note" : "mic.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(
+                        page == .home
+                            ? AnyShapeStyle(Color.pink)
+                            : AnyShapeStyle(Color.white.opacity(0.18)),
+                        in: Capsule())
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                "Home, \(homeSection == .music ? "Music" : "Podcasts"). "
+                + "Rotate Digital Crown to switch Music and Podcasts")
+            indicatorButton(
+                symbol: "gearshape.fill", label: "Settings",
+                selected: page == .settings) {
+                go(to: .settings)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(.ultraThinMaterial, in: Capsule())
+    }
+
+    /// Persistent tiny dots (never cover controls); the labeled
+    /// indicator above flashes on page/section change, then
+    /// fades so Now Playing secondary controls stay tappable.
+    private var pageDots: some View {
+        HStack(spacing: 4) {
+            ForEach([WaveCPage.nowPlaying, .home, .settings],
+                    id: \.rawValue) { target in
+                Capsule()
+                    .fill(target == page
+                          ? Color.pink : Color.white.opacity(0.35))
+                    .frame(width: target == page ? 14 : 6, height: 6)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func flashPageLabel() {
+        withAnimation(.easeOut(duration: 0.15)) {
+            showPageLabel = true
+        }
+        pageLabelHideTask?.cancel()
+        pageLabelHideTask = Task {
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.3)) {
+                showPageLabel = false
+            }
+        }
+    }
+
+    private func indicatorButton(
+        symbol: String, label: String, selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 20)
+                .background(
+                    selected
+                        ? AnyShapeStyle(Color.pink)
+                        : AnyShapeStyle(Color.white.opacity(0.18)),
+                    in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct PairingView: View {
+    @EnvironmentObject private var state: AppState
+    @State private var backendUrl = Prefs.lastBackendUrl
+    @State private var code = ""
+    @State private var showServerEditor = false
+    @State private var manualEntry = false
+
+    private var canPair: Bool {
+        BackendURL.validate(backendUrl) != nil && PairingCode.isValid(code)
+            && !state.isPairing
+    }
+
+    private var codeCount: Int {
+        code.filter { $0 != "-" }.count
+    }
+
+    private var serverHost: String {
+        URLComponents(string: backendUrl)?.host ?? backendUrl
+    }
+
+    var body: some View {
+        ScrollView {
+            if manualEntry {
+                manualBody
+            } else {
+                reverseBody
+            }
+        }
+        .navigationTitle("WaveC")
+        .onAppear {
+            if !manualEntry, state.pairRequestState == .idle {
+                state.startReversePairing(backendUrl: backendUrl)
+            }
+        }
+    }
+
+    // Primary flow: no typing. Watch shows a 6-digit code, the owner
+    // approves in WaveC on the phone after comparing codes.
+    private var reverseBody: some View {
+        VStack(spacing: 5) {
+            Text("Pair WaveC")
+                .font(.headline)
+            switch state.pairRequestState {
+            case .idle, .creating:
+                ProgressView()
+                    .padding(.vertical, 18)
+                Text("Getting a pairing code…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .waiting(let userCode, let expiresAt):
+                Text("\(userCode.prefix(3)) \(userCode.suffix(3))")
+                    .font(.system(size: 40, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.pink)
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                Text("On iPhone: WaveC Settings →\nPair another device → Approve")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let remaining = max(0, Int(expiresAt.timeIntervalSince(context.date)))
+                    HStack(spacing: 6) {
+                        ProgressView().scaleEffect(0.7).frame(width: 16, height: 16)
+                        Text(remaining > 0
+                             ? "Waiting · \(remaining / 60):\(String(format: "%02d", remaining % 60)) left"
+                             : "Code expired")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            case .denied:
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.red)
+                Text("Denied on your phone.")
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                Button("Try again") {
+                    state.startReversePairing(backendUrl: backendUrl)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.pink)
+            case .expired:
+                Image(systemName: "clock.badge.xmark")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.orange)
+                Text("That code expired.")
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                Button("New code") {
+                    state.startReversePairing(backendUrl: backendUrl)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.pink)
+            case .failed(let message):
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.orange)
+                Text(message)
+                    .font(.caption2)
+                    .multilineTextAlignment(.center)
+                Button("Retry") {
+                    state.startReversePairing(backendUrl: backendUrl)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.pink)
+            }
+            HStack(spacing: 8) {
+                if case .waiting = state.pairRequestState {
+                    Button("New code") {
+                        state.startReversePairing(backendUrl: backendUrl)
+                    }
+                    .font(.caption2)
+                }
+                Button("Type code instead") {
+                    manualEntry = true
+                }
+                .font(.caption2)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+    }
+
+    // Fallback: phone mints XXXXX-XXXXX, typed here. Server prefilled.
+    private var manualBody: some View {
+        VStack(spacing: 8) {
+            Text("Pair with a code")
+                .font(.headline)
+            Text("Phone: WaveC Settings → Pair another device → Watch → Create code. Type just the code here.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            TextField("XXXXX-XXXXX", text: $code)
+                .font(.title3.monospaced().bold())
+                .multilineTextAlignment(.center)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+                .submitLabel(.go)
+                .frame(minHeight: 48)
+                .onChange(of: code) { _, newValue in
+                    let formatted = PairingCode.formatPartial(newValue)
+                    if formatted != newValue { code = formatted }
+                }
+                .onSubmit {
+                    if canPair {
+                        Task { await state.pair(backendUrl: backendUrl, code: code) }
+                    }
+                }
+            Text(codeCount == 10
+                 ? "Ready — tap Pair"
+                 : "\(codeCount)/10 characters · dash added for you")
+                .font(.caption2)
+                .foregroundStyle(codeCount == 10 ? .green : .secondary)
+            if let error = state.pairingError {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
+            Button {
+                Task { await state.pair(backendUrl: backendUrl, code: code) }
+            } label: {
+                if state.isPairing {
+                    ProgressView()
+                } else {
+                    Text("Pair").bold()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.pink)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .disabled(!canPair)
+            VStack(spacing: 2) {
+                Text("Server prefilled ✓")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.secondary)
+                Text(serverHost)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .truncationMode(.middle)
+                HStack(spacing: 10) {
+                    Button("Approve on phone instead") {
+                        manualEntry = false
+                        state.startReversePairing(backendUrl: backendUrl)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.pink)
+                    Button(showServerEditor ? "Hide server" : "Change server") {
+                        withAnimation { showServerEditor.toggle() }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.pink)
+                }
+                .buttonStyle(.plain)
+            }
+            if showServerEditor {
+                TextField("Backend https://…", text: $backendUrl)
+                    .font(.caption2)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                if BackendURL.validate(backendUrl) == nil {
+                    Text("Server must be a valid https:// URL.")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+    }
+}
+
+/// Build 8: explicit crown focus + deterministic row-stepped
+/// crown scrolling (see SettingsScrollLogic). `isActive` is
+/// true only while Settings is the visible pager page, so
+/// crown focus never steals home paging / Now Playing volume.
+struct SettingsView: View {
+    var isActive: Bool = false
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var podcasts: PodcastStore
+    @EnvironmentObject private var artworkCache: ArtworkCacheStore
+    @State private var autoCache = Prefs.autoCacheLibrary
+    @State private var confirmUnpair = false
+    @State private var confirmClearArtwork = false
+    @State private var crownValue: Double = 0
+    @State private var scrollAnchor: String?
+    @FocusState private var crownFocused: Bool
+
+    /// Row anchors in visual order, conditional rows included
+    /// only when present so every crown detent lands on a real
+    /// row and the bottom (Unpair) is reachable by crown alone.
+    private var anchors: [String] {
+        var ids = ["set-tracks", "set-download"]
+        if downloads.missingCount > 0 { ids.append("set-download-now") }
+        ids += ["set-autocache", "set-refresh", "artwork-cache",
+                "set-clear-artwork"]
+        if library.refreshError != nil { ids.append("set-error") }
+        ids += ["set-shows", "set-episode-cache"]
+        if state.config != nil { ids.append("set-pairing") }
+        ids.append("set-unpair")
+        return ids
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+            List {
+                Section("Library") {
+                    HStack {
+                        Text("Tracks")
+                        Spacer()
+                        Text("\(library.tracks.count)")
+                            .foregroundStyle(.secondary)
+                    }
+                    .id("set-tracks")
+                    downloadProgressRow
+                        .id("set-download")
+                    if downloads.missingCount > 0 {
+                        Button {
+                            Task { await state.downloadNow() }
+                        } label: {
+                            Label("Download now (\(downloads.missingCount))",
+                                  systemImage: "arrow.down.circle.fill")
+                                .font(.callout)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .foregroundStyle(.pink)
+                        }
+                        .id("set-download-now")
+                    }
+                    Toggle("Auto-cache", isOn: $autoCache)
+                        .id("set-autocache")
+                        .onChange(of: autoCache) { _, on in
+                            Prefs.autoCacheLibrary = on
+                            if on { Task { await state.ensureAutoCache() } }
+                        }
+                    Button("Refresh now") {
+                        Task { await state.refreshAll(reason: "manual") }
+                    }
+                    .id("set-refresh")
+                    HStack {
+                        Label("Artwork", systemImage: "photo.on.rectangle")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Spacer()
+                        Text("\(artworkCache.stats.count) \u{00B7} \(TimeFormat.bytes(artworkCache.stats.bytes))")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .id("artwork-cache")
+                    Button("Clear artwork cache") {
+                        confirmClearArtwork = true
+                    }
+                    .disabled(artworkCache.stats.count == 0)
+                    .confirmationDialog(
+                        "Clear cached artwork? Covers re-download in the background.",
+                        isPresented: $confirmClearArtwork) {
+                        Button("Clear artwork", role: .destructive) {
+                            Task {
+                                await state.clearArtworkCacheAndRefetch()
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
+                    .id("set-clear-artwork")
+                    if let error = library.refreshError {
+                        Text(error).font(.caption2).foregroundStyle(.orange)
+                            .id("set-error")
+                    }
+                }
+                Section("Podcasts") {
+                    HStack {
+                        Text("Shows")
+                        Spacer()
+                        Text("\(podcasts.shows.count)")
+                            .foregroundStyle(.secondary)
+                    }
+                    .id("set-shows")
+                    HStack {
+                        Text("Episode cache")
+                        Spacer()
+                        Text(TimeFormat.bytes(downloads.episodeBytes))
+                            .foregroundStyle(.secondary)
+                    }
+                    .id("set-episode-cache")
+                }
+                Section("Pairing") {
+                    if let config = state.config {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(config.name).font(.caption)
+                            Text(config.backendUrl)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        .id("set-pairing")
+                    }
+                    Button("Unpair watch", role: .destructive) {
+                        confirmUnpair = true
+                    }
+                    .confirmationDialog(
+                        "Unpair? Downloads stay; you'll need a new code.",
+                        isPresented: $confirmUnpair) {
+                        Button("Unpair", role: .destructive) { state.unpair() }
+                        Button("Cancel", role: .cancel) {}
+                    }
+                    .id("set-unpair")
+                }
+            }
+            .contentMargins(.bottom, 34, for: .scrollContent)
+            .scrollPosition(id: $scrollAnchor, anchor: .center)
+            .scrollIndicators(.hidden)
+            .onChange(of: crownValue) { _, value in
+                // Crown detent -> scroll that row into view.
+                // proxy.scrollTo, not scrollPosition assignment:
+                // the latter did not move this List in the
+                // build-8 simulator matrix (indicator moved,
+                // content didn't); scrollTo is build-7-proven.
+                let idx = SettingsScrollLogic.index(
+                    forValue: value, count: anchors.count)
+                withAnimation(.easeOut(duration: 0.18)) {
+                    proxy.scrollTo(anchors[idx], anchor: .center)
+                }
+            }
+            .navigationTitle("Settings")
+            .onAppear {
+#if DEBUG
+                if !(MockSeed.isEnabled
+                     && MockSeed.screen == "settings-artwork") {
+                    Task { await artworkCache.refreshStats() }
+                }
+#else
+                Task { await artworkCache.refreshStats() }
+#endif
+                crownFocused = isActive
+#if DEBUG
+                // Screenshot matrix: programmatic crown-equivalent
+                // scroll to artwork / middle / bottom rows through
+                // the same crownValue -> anchor path crown uses.
+                if MockSeed.isEnabled {
+                    let target: Double? =
+                        MockSeed.screen == "settings-artwork" ? nil
+                        : MockSeed.screen == "settings-mid" ? 0.5
+                        : MockSeed.screen == "settings-bottom" ? 1
+                        : nil
+                    if MockSeed.screen == "settings-artwork"
+                        || target != nil {
+                        DispatchQueue.main.asyncAfter(
+                            deadline: .now() + 0.4) {
+                            if let target {
+                                crownValue = target
+                            } else if let idx = anchors.firstIndex(
+                                of: "artwork-cache") {
+                                crownValue = SettingsScrollLogic
+                                    .value(forIndex: idx,
+                                           count: anchors.count)
+                            }
+                        }
+                    }
+                }
+#endif
+            }
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if isActive { scrollIndicator }
+        }
+        .simultaneousGesture(TapGesture().onEnded {
+            // Button/toggle taps can move focus; re-arm crown.
+            if isActive { crownFocused = true }
+        })
+        // Crown = Settings row scrolling on this page only.
+        // focusable MUST precede digitalCrownRotation.
+        .focusable(isActive)
+        .focused($crownFocused)
+        .digitalCrownRotation(
+            $crownValue, from: 0, through: 1,
+            by: SettingsScrollLogic.detentStep(count: anchors.count),
+            sensitivity: .medium, isContinuous: false,
+            isHapticFeedbackEnabled: true)
+        // Custom pink indicator above is the one indicator;
+        // hide the green system crown accessory (build 11).
+        .digitalCrownAccessory(.hidden)
+        .focusEffectDisabled()
+        .onChange(of: isActive) { _, active in
+            crownFocused = active
+        }
+        .onChange(of: scrollAnchor) { _, anchor in
+            // Touch scroll -> re-sync crown position so the next
+            // detent continues from where the finger left off.
+            guard let anchor,
+                  let idx = anchors.firstIndex(of: anchor)
+            else { return }
+            let synced = SettingsScrollLogic.value(
+                forIndex: idx, count: anchors.count)
+            if abs(synced - crownValue)
+                > SettingsScrollLogic.detentStep(
+                    count: anchors.count) / 2 {
+                crownValue = synced
+            }
+        }
+        .onChange(of: confirmUnpair) { _, presented in
+            if !presented && isActive { crownFocused = true }
+        }
+        .onChange(of: confirmClearArtwork) { _, presented in
+            if !presented && isActive { crownFocused = true }
+        }
+    }
+
+    /// Visible scroll indicator (build 8): thumb tracks the
+    /// crown/touch scroll fraction down the right edge. Native
+    /// List indicator hidden so there is exactly one, and it
+    /// always moves with crown detents.
+    private var scrollIndicator: some View {
+        GeometryReader { geo in
+            let trackHeight = max(geo.size.height - 92, 40)
+            let thumbHeight: CGFloat = 34
+            let fraction = CGFloat(min(max(crownValue, 0), 1))
+            ZStack(alignment: .top) {
+                Capsule().fill(Color.white.opacity(0.18))
+                    .frame(width: 5, height: trackHeight)
+                Capsule().fill(Color.pink)
+                    .frame(width: 5, height: thumbHeight)
+                    .offset(y: fraction
+                            * max(trackHeight - thumbHeight, 0))
+            }
+            .frame(width: 5, height: trackHeight)
+            .position(x: geo.size.width - 4,
+                      y: geo.size.height / 2 + 14)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Downloaded X/Y · MB/total MB · NN% with progress bar and a
+    /// one-line sync state. Error text shows in place of the state
+    /// line when idle-with-error, and as its own row while a sync
+    /// is still running/waiting so failures are never hidden.
+    @ViewBuilder
+    private var downloadProgressRow: some View {
+        let snap = downloads.snapshot
+        VStack(alignment: .leading, spacing: 4) {
+            if snap.totalCount > 0 {
+                Text("\(snap.downloadedCount)/\(snap.totalCount) downloaded \u{00B7} \(snap.percent)%")
+                    .font(.callout)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                HStack(spacing: 8) {
+                    ProgressView(value: snap.fraction)
+                        .tint(.pink)
+                    if snap.totalBytes > 0 {
+                        Text("\(mb(snap.progressBytes))/\(mb(snap.totalBytes)) MB")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                Text(syncStateLine)
+                    .font(downloads.syncState == .error
+                          ? .caption2 : .caption)
+                    .foregroundStyle(syncStateColor)
+                    .lineLimit(downloads.syncState == .error ? nil : 1)
+                    .minimumScaleFactor(0.85)
+                if downloads.syncState == .downloading
+                    || downloads.syncState == .waiting,
+                   let error = downloads.lastError {
+                    Text(error)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            } else {
+                HStack {
+                    Text("Downloaded")
+                    Spacer()
+                    Text("\(downloads.downloadedTrackIds.count) \u{00B7} \(TimeFormat.bytes(downloads.musicBytes))")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func mb(_ bytes: Int64) -> Int {
+        Int((Double(bytes) / 1_000_000).rounded())
+    }
+
+    private var syncStateLine: String {
+        switch downloads.syncState {
+        case .complete:
+            return "All downloaded \u{2713}"
+        case .downloading:
+            return downloads.queuedMusicCount > 0
+                ? "Downloading\u{2026} \(downloads.queuedMusicCount) queued"
+                : "Downloading\u{2026}"
+        case .waiting:
+            return "Waiting for network/system"
+        case .error:
+            return downloads.lastError ?? "Download failed."
+        case .idle:
+            return downloads.missingCount > 0
+                ? "\(downloads.missingCount) to download"
+                : "Not downloaded yet"
+        }
+    }
+
+    private var syncStateColor: Color {
+        switch downloads.syncState {
+        case .complete: return .green
+        case .error: return .orange
+        case .downloading: return .pink
+        case .waiting, .idle: return .secondary
+        }
+    }
+}
+
+/// Square artwork with graceful placeholder. One persistent
+/// cache for every surface (playlist covers, track/episode rows,
+/// Continue Listening, Now Playing, system Now Playing):
+/// memory -> disk thumbnail (stable identity) -> network.
+/// Signed URLs are only a fetch source, never an identity and
+/// never persisted, so covers survive relaunch/offline.
+struct ArtworkView: View {
+    var identity: ArtworkIdentity? = nil
+    var url: URL? = nil
+    var data: Data? = nil
+    var size: CGFloat = 44
+    var symbol: String = "music.note"
+
+    @State private var image: UIImage?
+
+    private var taskId: String {
+        [
+            identity?.fileName ?? "no-identity",
+            url?.absoluteString ?? "no-url",
+            data == nil ? "no-data" : "data-\(data!.count)",
+        ].joined(separator: "|")
+    }
+
+    var body: some View {
+        Group {
+            if let shown = image
+                ?? ArtworkCacheStore.shared.memoryImage(identity) {
+                Image(uiImage: shown).resizable().scaledToFill()
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.18))
+        .task(id: taskId) {
+            image = await ArtworkCacheStore.shared.image(
+                identity: identity, url: url, data: data)
+        }
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.18)
+                .fill(LinearGradient(
+                    colors: [.pink.opacity(0.55), .purple.opacity(0.55)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.36))
+                .foregroundStyle(.white.opacity(0.9))
+        }
+    }
+}
+
+#if DEBUG
+/// Design-proof harness for the corner complication (build 5
+/// redesign after the owner: build 4 "looks ugly, face stretched").
+/// Fixed Ultra 3 portrait frame 205x251pt (screenshots
+/// 410x502px) — GeometryReader proposal stretched the build-4
+/// mock wide, so geometry is explicit here. Complication at
+/// Apple Timer/Weather proportions: glyph 15pt neutral white
+/// in the corner, thin pink arc r=44/4pt following the bezel
+/// corner radius, truncated label curved concentrically at
+/// r=36 inside the arc, pink reserved for progress fill.
+/// The shipped widget's arc/label are system-rendered from
+/// widgetLabel ProgressView, which cannot be previewed
+/// faithfully outside a real face; this harness mirrors that
+/// geometry/state colors for review, on-wrist is final proof.
+/// Screens: comp0 comp50 comp95 comppaused compidle complong
+/// comppodcast comptinted compaod comp50br (bottom-right).
+struct ComplicationPreviewView: View {
+    var screen: String
+    private let faceW: CGFloat = 205
+    private let faceH: CGFloat = 251
+
+    private var fraction: Double {
+        switch screen {
+        case "comp0": return 0.02
+        case "comp95": return 0.95
+        case "compidle": return 0
+        default: return 0.5
+        }
+    }
+    private var glyph: String {
+        switch screen {
+        case "compidle": return "waveform"
+        case "comppaused": return "play.fill"
+        default: return "pause.fill"
+        }
+    }
+    private var title: String {
+        switch screen {
+        case "compidle": return "WAVEC"
+        case "complong":
+            return "Let Christmas Find You (Draconia Christmas Special)"
+        case "comppodcast": return "The Agents Are Coming"
+        default: return "\u{9752}\u{82b1}\u{74f7}\u{5916}\u{4f20}"
+        }
+    }
+    private var arcColor: Color {
+        screen == "comptinted" ? .white : .pink
+    }
+    private var arcOpacity: Double {
+        if dimmed { return 0.5 }
+        return screen == "comppaused" || screen == "compidle"
+            ? 0.55 : 1
+    }
+    private var dimmed: Bool { screen == "compaod" }
+    private var bottomRight: Bool { screen.hasSuffix("br") }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            RoundedRectangle(cornerRadius: 48)
+                .stroke(Color.white.opacity(0.14), lineWidth: 1.5)
+                .frame(width: faceW - 4, height: faceH - 4)
+                .position(x: faceW / 2, y: faceH / 2)
+            VStack(spacing: 1) {
+                Text("10:09")
+                    .font(.system(size: 42, weight: .semibold,
+                                  design: .rounded))
+                    .foregroundStyle(.white.opacity(dimmed ? 0.55 : 0.95))
+                Text("THU 25")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.pink.opacity(dimmed ? 0.5 : 0.9))
+            }
+            .position(x: faceW / 2, y: 74)
+            VStack(spacing: 1) {
+                Image(systemName: "cloud.sun.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(dimmed ? 0.3 : 0.75))
+                Text("58\u{00B0}")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(dimmed ? 0.3 : 0.75))
+            }
+            .position(x: 32, y: 42)
+            VStack(spacing: 1) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.red.opacity(dimmed ? 0.35 : 0.8))
+                Text("72")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(dimmed ? 0.3 : 0.75))
+            }
+            .position(x: bottomRight ? 32 : faceW - 32, y: faceH - 32)
+            cornerComplication
+        }
+        .frame(width: faceW, height: faceH)
+        .ignoresSafeArea()
+    }
+
+    /// Bezel-corner geometry: arc/label concentric around the
+    /// corner-radius center (48pt from each edge), glyph tucked
+    /// inside at 30pt from each edge.
+    private var cornerComplication: some View {
+        let center = CGPoint(x: bottomRight ? faceW - 48 : 48,
+                             y: faceH - 48)
+        let glyphCenter = CGPoint(x: bottomRight ? faceW - 33 : 33,
+                                  y: faceH - 33)
+        // Circle trim: 0=right, 0.25=bottom, 0.5=left (clockwise).
+        let trackStart = bottomRight ? 0.0 : 0.25
+        let fillStart = bottomRight ? 0.25 - 0.25 * fraction : 0.25
+        let fillEnd = bottomRight ? 0.25 : 0.25 + 0.25 * fraction
+        return ZStack {
+            Circle()
+                .trim(from: trackStart, to: trackStart + 0.25)
+                .stroke(Color.white.opacity(dimmed ? 0.14 : 0.28),
+                        style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .frame(width: 88, height: 88)
+                .position(center)
+            if fraction > 0 {
+                Circle()
+                    .trim(from: fillStart, to: fillEnd)
+                    .stroke(arcColor.opacity(arcOpacity),
+                            style: StrokeStyle(lineWidth: 4,
+                                               lineCap: .round))
+                    .frame(width: 88, height: 88)
+                    .position(center)
+            }
+            curvedLabel(center: center)
+            Image(systemName: glyph)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white.opacity(dimmed ? 0.65 : 1))
+                .position(glyphCenter)
+        }
+    }
+
+    /// Label characters along r=36 arc, tops toward the corner
+    /// center, reading along the bezel toward the bottom edge
+    /// (mirrored bottom-right). Hard-truncated to 10 chars
+    /// by cornerLabel; angular step fits the quadrant.
+    private func curvedLabel(center: CGPoint) -> some View {
+        let label = QueueLogic.cornerLabel(title: title)
+        let chars = Array(label)
+        let step = min(14.0, 80.0 / Double(max(1, chars.count - 1)))
+        return ZStack {
+            ForEach(Array(chars.enumerated()), id: \.offset) { i, ch in
+                // Screen-polar angle: 90=bottom, 180=left, 0=right.
+                // First char at the side edge, last at the
+                // bottom edge (bottom-left) / first at bottom,
+                // last at side (bottom-right): both read
+                // naturally along the bezel, never reversed.
+                let mid = bottomRight ? 45.0 : 135.0
+                let angle = mid - (Double(i)
+                    - Double(chars.count - 1) / 2) * step
+                let rad = angle * Double.pi / 180
+                Text(String(ch))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(
+                        .white.opacity(dimmed ? 0.45 : 0.85))
+                    .rotationEffect(.degrees(angle - 90))
+                    .position(x: center.x + 36 * cos(rad),
+                              y: center.y + 36 * sin(rad))
+            }
+        }
+    }
+}
+#endif

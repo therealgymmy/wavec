@@ -1,0 +1,22 @@
+# Local configuration (contains your LAN addresses / backend URL)
+app/config.js
+server/catalog.json
+server/*.env
+
+# Credentials and runtime state -- never commit
+server/token.json
+server/telemetry-token.json
+server/pending.json
+server/access.log
+server/art-cache/
+server/media/
+*.p12
+.cert-password
+
+# Build artifacts and signing output
+*.wgt
+dist/
+app/author-signature.xml
+app/signature1.xml
+app/.manifest.tmp
+__pycache__/

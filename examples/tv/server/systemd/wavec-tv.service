@@ -1,0 +1,22 @@
+# Example systemd *user* unit for the LAN media server.
+# Adjust the paths to where you cloned the repo, then:
+#   mkdir -p ~/.config/systemd/user ~/.config/wavec-tv
+#   cp wavec-tv.service ~/.config/systemd/user/
+#   cp ../wavec-tv.env.example ~/.config/wavec-tv/env   # and edit it
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now wavec-tv
+# Enable lingering (loginctl enable-linger "$USER") so it survives
+# logout/reboot on a headless host.
+[Unit]
+Description=WaveC TV LAN media server (example)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/wavec/examples/tv/server
+EnvironmentFile=-%h/.config/wavec-tv/env
+ExecStart=/usr/bin/python3 %h/wavec/examples/tv/server/wavec_tv_server.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

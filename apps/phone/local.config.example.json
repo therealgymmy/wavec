@@ -1,0 +1,8 @@
+{
+  "_comment": "The one phone config example. Normally you never copy this by hand: ../../scripts/configure.sh --apply generates local.config.json (gitignored) with your values resolved. Copy manually only for phone-only development. No backend URL or secret belongs here: the app learns the backend at pairing. Placeholders below will not sign. Optional EAS keys (expoOwner, easProjectId, ascAppId) are omitted on purpose: add them only if you actually use EAS/App Store Connect; never leave placeholder values for them.",
+  "androidPackage": "com.example.wavec",
+  "appName": "WaveC",
+  "appleTeamId": "YOUR_TEAM_ID",
+  "bundleId": "com.example.wavec",
+  "scheme": "wavec"
+}

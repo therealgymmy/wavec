@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "audience": "user-agent",
+  "commands": {
+    "configureCheck": "scripts/configure.sh --json",
+    "configureApply": "scripts/configure.sh --apply --json",
+    "deployCheck": "scripts/deploy-backend.sh --json",
+    "deployApply": "scripts/deploy-backend.sh --apply --i-own-this-backend --json",
+    "verifyUnclaimed": "scripts/verify.sh --url https://<your-backend> --expect-unclaimed --json",
+    "verifyClaimed": "scripts/verify.sh --url https://<your-backend> --expect-claimed --json",
+    "phoneBuildInstall": "cd apps/phone && npx expo prebuild --platform ios --clean && npx expo run:ios --device --configuration Release",
+    "watchGenerate": "cd apps/watch && xcodegen generate --spec project.yml",
+    "assistantPair": "node apps/phone/scripts/assistant.mjs pair '<payload-json>'",
+    "librarySync": "node apps/phone/scripts/sync-library.mjs /path/to/music-folder"
+  },
+  "commandsNote": "All commands run from the repo root unless a cd is shown. Check modes make no network calls and report auth as unknown; a green check validates the local plan only, never Cloudflare auth/ownership.",
+  "components": [
+    {
+      "commands": {
+        "deploy": "scripts/deploy-backend.sh --apply --i-own-this-backend --json",
+        "install": "npm --prefix backend install",
+        "typecheck": "npm --prefix backend run typecheck",
+        "deployNote": "Apply sets MEDIA_SIGNING_SECRET by default AFTER deploy (secret put needs the Worker to exist); left alone if already configured; --init-secrets rotates, --skip-media-signing-secret opts out explicitly."
+      },
+      "core": true,
+      "healthChecks": [
+        "backend-health",
+        "backend-unclaimed-or-claimed",
+        "bootstrap-configured",
+        "media-signing-configured",
+        "unauthenticated-refused"
+      ],
+      "id": "backend",
+      "kind": "cloudflare-worker",
+      "path": "backend",
+      "summary": "Single-tenant Worker + Durable Object + R2: pairing, scoped tokens, signed media URLs, podcast sync, commands.",
+      "supported": true
+    },
+    {
+      "commands": {
+        "install": "npm --prefix apps/phone install",
+        "test": "npm --prefix apps/phone test",
+        "typecheck": "npm --prefix apps/phone run typecheck",
+        "prebuild": "cd apps/phone && npx expo prebuild --platform ios --clean",
+        "buildInstallDevice": "cd apps/phone && npx expo run:ios --device --configuration Release",
+        "buildNote": "Local build with the household Apple team; no EAS account required (expoOwner/easProjectId optional, removed when unset). Build/install BEFORE claim. Free personal team: 7-day signing expiry, no APNs push."
+      },
+      "core": true,
+      "healthChecks": [
+        "phone-connected-instance",
+        "device-list-matches"
+      ],
+      "id": "phone",
+      "kind": "expo-ios",
+      "path": "apps/phone",
+      "summary": "Admin + member iOS app: claim backend, approve/revoke devices, profiles, library, podcasts.",
+      "supported": true
+    },
+    {
+      "commands": {
+        "generate": "cd apps/watch && xcodegen generate --spec project.yml",
+        "buildNote": "macOS + Xcode + XcodeGen (brew install xcodegen) required; scheme WaveCWatchContainer to the paired iPhone; build/sign with the household's own Apple team. CI uses a macOS runner, unsigned."
+      },
+      "core": true,
+      "healthChecks": [
+        "watch-standalone-playback",
+        "kid-allowlist-enforced"
+      ],
+      "id": "watch",
+      "kind": "watchos-swiftui-standalone",
+      "path": "apps/watch",
+      "summary": "Standalone watchOS app (XcodeGen project.yml, scheme WaveCWatchContainer): streams/downloads with no phone present; reverse-pairs with admin approval.",
+      "supported": true
+    },
+    {
+      "core": true,
+      "id": "shared",
+      "kind": "protocol-types",
+      "path": "shared",
+      "summary": "Pairing payload and wire-protocol types shared by clients and backend.",
+      "supported": true
+    },
+    {
+      "core": false,
+      "id": "tv-example",
+      "kind": "example-extension",
+      "path": "examples/tv",
+      "summary": "Reference TV client. Unsupported example; not part of core setup, no compatibility promise.",
+      "supported": false
+    }
+  ],
+  "configuration": {
+    "generatedFile": "wavec.config.json",
+    "generatedFileGitignored": true,
+    "parameters": [
+      {
+        "env": "WAVEC_APP_NAME",
+        "required": true,
+        "note": "Persisted in apps/phone/local.config.json appName + watch WAVEC_APP_DISPLAY_NAME."
+      },
+      {
+        "env": "WAVEC_HOUSEHOLD_NAME",
+        "required": true,
+        "note": "Lands in backend/wrangler.toml INSTANCE_NAME."
+      },
+      {
+        "env": "WAVEC_PHONE_BUNDLE_ID",
+        "rejectPlaceholders": [
+          "com.example.*"
+        ],
+        "required": true,
+        "note": "Reverse-DNS, at least two segments."
+      },
+      {
+        "env": "WAVEC_WATCH_BUNDLE_PREFIX",
+        "rejectPlaceholders": [
+          "com.example.*"
+        ],
+        "required": true,
+        "note": "Namespace only (e.g. com.yourdomain); container/group IDs derive as <prefix>.wavecwatch / group.<prefix>.wavecwatch."
+      },
+      {
+        "env": "WAVEC_APPLE_TEAM_ID",
+        "required": true,
+        "note": "Exactly 10 uppercase alphanumerics; patched into watch DEVELOPMENT_TEAM + phone local.config.json."
+      },
+      {
+        "env": "WAVEC_WORKER_NAME",
+        "required": true,
+        "note": "1-63 chars lowercase letters/digits/dashes, no leading/trailing dash."
+      },
+      {
+        "env": "WAVEC_R2_BUCKET",
+        "required": true,
+        "note": "3-63 chars lowercase letters/digits/dashes, alphanumeric ends."
+      },
+      {
+        "env": "WAVEC_BACKEND_URL",
+        "note": "Set after deploy; HTTPS only (http only localhost). Apps learn it at pairing, never baked in.",
+        "required": false
+      },
+      {
+        "env": "WAVEC_EXPO_OWNER",
+        "required": false,
+        "note": "Optional; omit entirely if not using EAS (key removed, never placeholder)."
+      },
+      {
+        "env": "WAVEC_EAS_PROJECT_ID",
+        "required": false,
+        "note": "Optional UUID; omit entirely if not using EAS (key removed, never placeholder)."
+      }
+    ],
+    "script": "scripts/configure.sh",
+    "localOnlyPatchedTrackedFiles": [
+      "backend/wrangler.toml",
+      "apps/watch/project.yml"
+    ],
+    "localOnlyNote": "configure --apply patches these tracked files with household identity; they are local-only afterwards and must not be committed (git update-index --skip-worktree ...). CI fails if a configured copy is pushed.",
+    "applyGate": "--apply fully parameterizes every component or fails: INSTANCE_NAME, all watch bundle IDs + app group + DEVELOPMENT_TEAM + display name, phone appName/bundleId/appleTeamId; expoOwner/easProjectId resolved when provided and REMOVED when not - no placeholder survives."
+  },
+  "deployOrder": [
+    {
+      "step": 0,
+      "id": "configure",
+      "command": "scripts/configure.sh --json",
+      "then": "scripts/configure.sh --apply --json",
+      "expectedOutput": "JSON ok:true, all parameters set/validated, no placeholders; apply lists patched files + local-only warning for tracked wrangler.toml/project.yml."
+    },
+    {
+      "step": 1,
+      "id": "backend",
+      "command": "scripts/deploy-backend.sh --json",
+      "then": "scripts/deploy-backend.sh --apply --i-own-this-backend --json",
+      "humanTouchpoints": [
+        "cloudflare-login",
+        "bootstrap-secret"
+      ],
+      "expectedOutput": "Check plan first (auth unknown in check mode; human confirms wrangler whoami account before apply). Apply deploys unclaimed, sets MEDIA_SIGNING_SECRET by default after deploy, prints backend + /setup URLs. Then human sets OWNER_BOOTSTRAP_SECRET and verify --expect-unclaimed passes (bootstrapConfigured + mediaSigningConfigured true)."
+    },
+    {
+      "step": 2,
+      "id": "build-phone",
+      "command": "cd apps/phone && npx expo prebuild --platform ios --clean && npx expo run:ios --device --configuration Release",
+      "humanTouchpoints": [
+        "apple-team-signing"
+      ],
+      "expectedOutput": "Phone app built with the household team, installed and launched on the admin iPhone (Local pill visible) BEFORE claim. Free-team 7-day expiry stated if applicable."
+    },
+    {
+      "step": 3,
+      "id": "claim-phone",
+      "humanTouchpoints": [
+        "bootstrap-secret",
+        "pairing-approvals"
+      ],
+      "expectedOutput": "Human enters bootstrap secret on /setup (admin phone only, no kind chooser), redeems payload in app, confirms origin/instance; verify --expect-claimed passes."
+    },
+    {
+      "step": 4,
+      "id": "library-upload",
+      "command": "node apps/phone/scripts/assistant.mjs pair '<payload-json>' && node apps/phone/scripts/sync-library.mjs /path/to/music-folder",
+      "humanTouchpoints": [
+        "pairing-approvals"
+      ],
+      "expectedOutput": "Required step: assistant principal paired from the phone (library:write scope, revocable, 90-day), human-provided library uploaded, a track plays on the phone - or library explicitly empty by recorded human choice."
+    },
+    {
+      "step": 5,
+      "id": "provision-devices",
+      "command": "cd apps/watch && xcodegen generate --spec project.yml",
+      "humanTouchpoints": [
+        "pairing-approvals"
+      ],
+      "expectedOutput": "Each device in admin list with correct profile/role; adult types workers.dev host on watch by default (custom domain optional, added before provisioning); kid allowlist negative test passes; watch plays standalone."
+    }
+  ],
+  "description": "Family music server: one household instance, admin phone provisions family devices incl. standalone kids' watches. Agent-first setup; see AGENTS.md.",
+  "docs": {
+    "contributing": "CONTRIBUTING.md",
+    "humanSetup": "SETUP.md",
+    "runbook": "AGENTS.md",
+    "security": "SECURITY.md"
+  },
+  "exitCodes": {
+    "0": "success / checks passed",
+    "1": "check failed or precondition unmet",
+    "2": "usage error",
+    "3": "backend unreachable (verify.sh)"
+  },
+  "healthChecks": [
+    {
+      "id": "backend-health",
+      "command": "scripts/verify.sh --url https://<your-backend> --json",
+      "expect": "GET /v2/health 200 with numeric version + claimed/bootstrapConfigured/mediaSigningConfigured flags"
+    },
+    {
+      "id": "backend-unclaimed-or-claimed",
+      "expect": "claimed matches the gate: --expect-unclaimed before claim, --expect-claimed after"
+    },
+    {
+      "id": "bootstrap-configured",
+      "expect": "bootstrapConfigured=true while unclaimed (human set OWNER_BOOTSTRAP_SECRET); failure names the human touchpoint"
+    },
+    {
+      "id": "media-signing-configured",
+      "expect": "mediaSigningConfigured=true; false fails with media-signing-not-configured recovery (redeploy sets it by default)"
+    },
+    {
+      "id": "unauthenticated-refused",
+      "expect": "Protected route without token returns 401"
+    },
+    {
+      "id": "setup-reachable",
+      "expect": "GET /setup 200 over HTTPS"
+    },
+    {
+      "id": "pairing-endpoint-sane",
+      "expect": "Malformed pairing redeem returns 4xx, never 5xx, consumes nothing"
+    },
+    {
+      "id": "library-uploaded",
+      "expect": "Assistant principal (library:write) uploaded the human-provided library and a track plays, or library explicitly empty by recorded choice"
+    },
+    {
+      "id": "kid-allowlist-enforced",
+      "expect": "Kid-profile device cannot list/sign/download non-allowlisted media (negative test)"
+    },
+    {
+      "id": "watch-standalone-playback",
+      "expect": "Watch plays/downloads with admin phone absent"
+    }
+  ],
+  "humanTouchpoints": [
+    {
+      "action": "Run wrangler login / dashboard login; confirm 2FA on; confirm the account shown by wrangler whoami is theirs before deploy --apply (check mode does not verify auth).",
+      "agentMustNot": "receive Cloudflare credentials or tokens in chat/files",
+      "id": "cloudflare-login",
+      "order": 1
+    },
+    {
+      "action": "Confirm Apple team/signing in Xcode for phone + watch targets.",
+      "agentMustNot": "handle Apple ID password or signing certificates",
+      "id": "apple-team-signing",
+      "order": 2
+    },
+    {
+      "action": "Generate 32+ char secret in password manager; paste into Cloudflare Worker secret OWNER_BOOTSTRAP_SECRET; deploy.",
+      "agentMustNot": "ask for, see, print, or store the value",
+      "id": "bootstrap-secret",
+      "order": 3
+    },
+    {
+      "action": "Enter bootstrap secret on /setup for first claim (admin phone only, no kind chooser); create the assistant pairing code in the app for library upload; per device confirm origin/instance, compare code, choose profile/role, tap Approve.",
+      "agentMustNot": "approve devices or redeem admin pairing payloads; the assistant payload minted for the agent is the one payload it redeems",
+      "id": "pairing-approvals",
+      "order": 4
+    }
+  ],
+  "license": "Apache-2.0",
+  "manifestVersion": 1,
+  "name": "wavec",
+  "prerequisites": [
+    {
+      "check": "xcodebuild -version",
+      "id": "mac-xcode",
+      "note": "Required to build/sign iOS + watchOS apps.",
+      "required": true
+    },
+    {
+      "id": "xcodegen",
+      "check": "xcodegen --version",
+      "required": true,
+      "note": "Generates the watch Xcode project from apps/watch/project.yml. Install: brew install xcodegen. No committed .xcodeproj fallback."
+    },
+    {
+      "id": "apple-developer-account",
+      "note": "Paid ($99/yr) recommended. Free personal-team signing expires after 7 days; apps stop launching until rebuilt; push/some entitlements unavailable.",
+      "required": true
+    },
+    {
+      "check": "npx --prefix backend wrangler whoami",
+      "id": "cloudflare-account",
+      "note": "Free tier sufficient. 2FA required by design. R2 activation may require a payment method on file even at $0 usage. Human confirms the whoami account is theirs before deploy --apply; deploy check mode reports auth unknown.",
+      "required": true
+    },
+    {
+      "check": "node --version",
+      "id": "node-lts",
+      "required": true
+    },
+    {
+      "id": "password-manager",
+      "note": "Human stores bootstrap secret; agent never sees it.",
+      "required": true
+    }
+  ],
+  "presetBackend": false,
+  "protocol": {
+    "currentMajor": 2,
+    "routesPrefix": "/v2",
+    "rules": [
+      "Backend remains compatible with previous client protocol for at least one minor cycle.",
+      "Never skip a major protocol version while old clients are paired.",
+      "Clients refuse a backend major protocol they do not understand."
+    ],
+    "updateOrder": [
+      "backend",
+      "phone",
+      "watch"
+    ],
+    "pairingPayloadVersion": 1,
+    "pairingPayloadNote": "Pairing payload envelope v:1 is independent of the /v2 wire protocol (health version:2). A v:1 payload against a v2 backend is correct; do not bump it to 2. Changing payload shape bumps the payload version.",
+    "shortHandle": "Devices type the backend host once: by default the workers.dev host (<worker>.<subdomain>.workers.dev, bare hostname means https). Custom domain optional via Cloudflare Worker Domains & Routes, added before provisioning; paired devices keep the old host."
+  },
+  "requiredAccounts": [
+    {
+      "humanTouchpoint": "cloudflare-login",
+      "id": "cloudflare",
+      "owner": "human",
+      "paid": false
+    },
+    {
+      "humanTouchpoint": "apple-team-signing",
+      "id": "apple-developer",
+      "owner": "human",
+      "paid": "recommended"
+    }
+  ],
+  "safety": {
+    "deployRequiresOwnershipFlag": "--i-own-this-backend",
+    "refusesPlaceholders": true,
+    "refusesPresetBackend": true,
+    "scriptsDryRunByDefault": true,
+    "spending": "never enable paid plans; free tier only",
+    "telemetry": "off by default, opt-in, stays in owner instance",
+    "checkModeAuth": "unknown - check modes make no network calls and never claim verified auth/ownership",
+    "localOnlyPatchedFiles": "backend/wrangler.toml + apps/watch/project.yml after configure --apply; never commit patched copies"
+  },
+  "secrets": [
+    {
+      "agentMayHandle": false,
+      "id": "OWNER_BOOTSTRAP_SECRET",
+      "purpose": "Claim unclaimed backend; inert after claim unless reclaim temporarily enabled.",
+      "setBy": "human-only",
+      "where": "human password manager + Cloudflare Worker secret store"
+    },
+    {
+      "agentMayHandle": "generate-and-pipe-only-never-print-or-store",
+      "id": "MEDIA_SIGNING_SECRET",
+      "purpose": "HMAC signing of media URLs.",
+      "setBy": "deploy-backend.sh --apply by default, AFTER first deploy (generated, piped via stdin, never printed; left alone if already configured; --init-secrets rotates; --skip-media-signing-secret opts out for dashboard setting)",
+      "where": "Cloudflare Worker secret store only"
+    },
+    {
+      "agentMayHandle": false,
+      "id": "device-tokens",
+      "purpose": "Scoped per-principal auth; assistant token (90-day) is the only agent-held token, stored in agent secret store.",
+      "setBy": "pairing flow",
+      "where": "per-device Keychain/secure store; SHA-256 hashes server-side"
+    }
+  ]
+}

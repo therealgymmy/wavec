@@ -1,0 +1,4 @@
+# Local dev only: copy to .dev.vars (gitignored). Production secrets are
+# set in Cloudflare (dashboard / wrangler secret), never committed.
+OWNER_BOOTSTRAP_SECRET=replace-with-32-plus-random-characters
+MEDIA_SIGNING_SECRET=replace-with-long-random-value

@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret / personal-data scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Grep for secrets and personal identifiers
+        run: |
+          set -u
+          fail=0
+          # High-confidence secret shapes. Placeholders (com.example.*,
+          # music.example.com) are allowed and must stay obviously fake.
+          # Example files (*.example, *.example.json) are excluded: they
+          # legitimately show secret NAMES with placeholder values
+          # (e.g. backend/.dev.vars.example) and must never contain a
+          # real value - reviewers check that by eye.
+          patterns='-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|OWNER_BOOTSTRAP_SECRET[[:space:]]*=[[:space:]]*[^[:space:]]+|MEDIA_SIGNING_SECRET[[:space:]]*=[[:space:]]*[^[:space:]]+|snd1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{20,}'
+          # -e is load-bearing: the pattern starts with -----BEGIN and
+          # grep would otherwise parse it as options and error out,
+          # silently scanning nothing. A grep error (rc>1) fails CI.
+          grep -RInE --exclude-dir=.git --exclude-dir=node_modules \
+               --exclude='*.example' --exclude='*.example.json' --exclude='*.example.js' \
+               -e "$patterns" . && scan_rc=0 || scan_rc=$?
+          if [ "$scan_rc" = 0 ]; then
+            echo "::error::Possible secret committed (see matches above). Rotate it, then remove."
+            fail=1
+          elif [ "$scan_rc" -gt 1 ]; then
+            echo "::error::Secret scan itself failed (grep rc=$scan_rc); refusing to pass unscanned."
+            fail=1
+          fi
+          # configure.sh --apply patches these TRACKED files with a
+          # household's identity; the committed copies must stay in
+          # their unconfigured placeholder state.
+          grep -Eq '^name[[:space:]]*=[[:space:]]*"wavec-backend"' backend/wrangler.toml \
+            || { echo "::error::backend/wrangler.toml looks configured (household worker name); patched copies are local-only, do not commit."; fail=1; }
+          grep -Eq '^INSTANCE_NAME[[:space:]]*=[[:space:]]*"WaveC"' backend/wrangler.toml \
+            || { echo "::error::backend/wrangler.toml INSTANCE_NAME is not the placeholder; patched copies are local-only, do not commit."; fail=1; }
+          grep -q 'com.example.wavecwatch' apps/watch/project.yml \
+            || { echo "::error::apps/watch/project.yml looks configured (real bundle IDs); patched copies are local-only, do not commit."; fail=1; }
+          grep -q 'YOUR_TEAM_ID' apps/watch/project.yml \
+            || { echo "::error::apps/watch/project.yml DEVELOPMENT_TEAM is not the placeholder; patched copies are local-only, do not commit."; fail=1; }
+          # Local household config must never be tracked.
+          for f in wavec.config.json apps/phone/local.config.json .env .dev.vars; do
+            if git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+              echo "::error::$f is tracked; it is local-only and gitignored by design."
+              fail=1
+            fi
+          done
+          # Manifest must stay valid JSON.
+          python3 -m json.tool wavec.manifest.json > /dev/null
+          exit $fail
+      - name: Scripts pass help/check smoke tests
+        run: |
+          bash -n scripts/configure.sh scripts/deploy-backend.sh scripts/verify.sh
+          scripts/configure.sh --help > /dev/null
+          scripts/deploy-backend.sh --help > /dev/null
+          scripts/verify.sh --help > /dev/null
+          # Check modes must emit JSON and fail closed without config.
+          scripts/configure.sh --json > /tmp/configure.json || true
+          python3 -m json.tool /tmp/configure.json > /dev/null
+          scripts/deploy-backend.sh --json > /tmp/deploy.json || true
+          python3 -m json.tool /tmp/deploy.json > /dev/null
+          # Check mode makes no network calls: auth must be reported
+          # unknown, never claimed verified.
+          python3 -c "import json,sys; d=json.load(open('/tmp/deploy.json')); sys.exit(0 if d.get('auth')=='unknown' else 1)" \
+            || { echo "::error::deploy check mode must report auth=unknown"; exit 1; }
+          # verify must refuse placeholder backends.
+          if scripts/verify.sh --url https://music.example.com --json; then
+            echo "::error::verify.sh accepted a placeholder backend"; exit 1
+          fi
+
+  backend:
+    name: Backend typecheck + tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci || npm install
+      - run: npm run typecheck
+      - name: Tests (if defined)
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.test ? 0 : 1)"; then
+            npm test
+          else
+            echo "No backend test script defined yet; typecheck only."
+          fi
+
+  phone:
+    name: Phone typecheck + tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/phone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/phone/package-lock.json
+      - run: npm ci || npm install
+      - run: npm run typecheck
+      - name: Tests (if defined)
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.test ? 0 : 1)"; then
+            npm test
+          else
+            echo "No phone test script defined yet; typecheck only."
+          fi
+
+  watch:
+    name: Watch build (macOS)
+    # watchOS can only build on macOS with Xcode. This job validates the
+    # XcodeGen spec and builds unsigned for the simulator; signing with a
+    # real team happens on the household's Mac (see AGENTS.md).
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: apps/watch
+        run: xcodegen generate --spec project.yml
+      - name: Build (unsigned, simulator)
+        working-directory: apps/watch
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project WaveCWatch.xcodeproj \
+            -scheme WaveCWatchContainer \
+            -destination 'generic/platform=watchOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -50

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Example Tizen widget descriptor. The package id must be exactly 10
+     alphanumeric characters; change WaveCExamp to your own if you fork
+     this (a different package id installs as a different app). -->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://example.invalid/wavec-tv" version="1.8.12" viewmodes="fullscreen">
+  <tizen:application id="WaveCExamp.WaveC" package="WaveCExamp" required_version="6.0"/>
+  <content src="index.html"/>
+  <access origin="*" subdomains="true"/>
+  <feature name="http://tizen.org/feature/screen.size.all"/>
+  <icon src="icon.png"/>
+  <name>WaveC</name>
+  <description>WaveC music, podcasts and video on TV, served by a WaveC LAN media server.</description>
+  <tizen:profile name="tv-samsung"/>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

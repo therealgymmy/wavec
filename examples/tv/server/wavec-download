@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""WaveC TV video downloader: yt-dlp -> $WAVEC_MEDIA_ROOT/{kids,movies}/<show>/
+(default media root ~/media).
+
+Usage:
+  wavec-download [--section kids|movies] [--show "Example Show"]
+                 [--max-height 720] [--playlist] URL [URL...]
+  wavec-download add URL [section] [show...]   # append to queue.txt
+  wavec-download queue                          # process queue.txt
+  wavec-download list                           # show library summary
+
+Queue file ~/media/queue.txt, one entry per line:
+  URL
+  URL | kids | Example Show
+  URL | movies | Example Movie
+Blank lines and # comments are ignored. A systemd user timer
+(wavec-download-queue.timer, every 2 min) runs `wavec-download queue`;
+successful / already-downloaded lines are removed, failures stay for
+retry and are logged to ~/media/logs/download.log.
+
+Downloads prefer H.264 (avc1) + AAC in MP4, capped at 720p by default
+(Tizen-friendly), with <title> [id].info.json + .jpg thumbnail sidecars
+and a download-archive file so re-sending a link is a no-op.
+"""
+import os, re, subprocess, sys, time
+
+MEDIA_ROOT = os.path.abspath(os.path.expanduser(
+    os.environ.get('WAVEC_MEDIA_ROOT', '~/media')))
+QUEUE = os.path.join(MEDIA_ROOT, 'queue.txt')
+ARCHIVE = os.path.join(MEDIA_ROOT, '.download-archive.txt')
+LOG = os.path.join(MEDIA_ROOT, 'logs', 'download.log')
+SECTIONS = ('kids', 'movies')
+
+
+def find_ytdlp():
+    for cand in (os.environ.get('YTDLP'),
+                 os.path.join(MEDIA_ROOT, 'bin', 'yt-dlp'),
+                 os.path.expanduser('~/media/bin/yt-dlp'),
+                 'yt-dlp'):
+        if cand and (os.path.isfile(cand) and os.access(cand, os.X_OK)
+                     or cand == 'yt-dlp'):
+            return cand
+    return 'yt-dlp'
+
+
+def log(msg):
+    line = '%s %s' % (time.strftime('%Y-%m-%dT%H:%M:%S'), msg)
+    print(line, flush=True)
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except Exception:
+        pass
+
+
+def safe_folder(name, default):
+    name = re.sub(r'[/\\:*?"<>|\x00-\x1f]', ' ', (name or '')).strip()
+    name = re.sub(r'\s+', ' ', name).strip('. ')
+    return name[:80] or default
+
+
+def download(url, section='kids', show='', max_height=720, playlist=False):
+    if section not in SECTIONS:
+        log('BAD section %r (want %s)' % (section, '/'.join(SECTIONS)))
+        return False
+    out_dir = os.path.join(MEDIA_ROOT, section)
+    if show:
+        out_dir = os.path.join(out_dir, safe_folder(show, ''))
+    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(os.path.join(MEDIA_ROOT, 'logs'), exist_ok=True)
+    h = int(max_height)
+    fmt = ('bv*[height<=%d][vcodec^=avc1]+ba[acodec^=mp4a]'
+           '/b[height<=%d][ext=mp4][vcodec^=avc1]'
+           '/bv*[height<=%d]+ba/b[height<=%d]/b' % (h, h, h, h))
+    cmd = [find_ytdlp(),
+           '-f', fmt,
+           '--merge-output-format', 'mp4',
+           '--write-info-json', '--no-write-playlist-metafiles',
+           '--write-thumbnail',
+           '--convert-thumbnails', 'jpg',
+           '--download-archive', ARCHIVE,
+           '--no-overwrites', '--continue', '--retries', '3',
+           '--fragment-retries', '3',
+           '-o', os.path.join(out_dir, '%(title).120B [%(id)s].%(ext)s')]
+    if not playlist:
+        cmd.append('--no-playlist')
+    deno = os.path.join(MEDIA_ROOT, 'bin', 'deno')
+    if os.path.isfile(deno) and os.access(deno, os.X_OK):
+        # yt-dlp 2026 YouTube extraction wants a JS runtime (deno).
+        cmd += ['--js-runtimes', 'deno:' + deno]
+    cmd.append(url)
+    log('DOWNLOAD section=%s show=%r max=%dp url=%s'
+        % (section, show, h, url))
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+    except FileNotFoundError:
+        log('FAIL yt-dlp not found (looked in ~/media/bin, PATH)')
+        return False
+    tail = '\n'.join((proc.stdout or '').strip().splitlines()[-6:])
+    already = 'already been recorded' in (proc.stdout or '')
+    if proc.returncode == 0:
+        log('OK %s%s' % (url, ' (already in library, deduped)'
+                         if already else ''))
+        return True
+    log('FAIL rc=%d %s\n%s' % (proc.returncode, url, tail))
+    return False
+
+
+def parse_queue_line(line):
+    parts = [p.strip() for p in line.split('|')]
+    url = parts[0]
+    section = parts[1].lower() if len(parts) > 1 and parts[1] else 'kids'
+    show = parts[2] if len(parts) > 2 else ''
+    return url, section, show
+
+
+def process_queue():
+    # Single-runner lock (timer + manual runs must not collide).
+    lock_dir = os.path.join(MEDIA_ROOT, '.queue.lock')
+    try:
+        os.makedirs(MEDIA_ROOT, exist_ok=True)
+        os.mkdir(lock_dir)
+    except FileExistsError:
+        # Stale lock >2h (crashed run) gets taken over.
+        try:
+            if time.time() - os.path.getmtime(lock_dir) < 7200:
+                log('queue already running, skipping')
+                return 0
+            os.rmdir(lock_dir)
+            os.mkdir(lock_dir)
+        except Exception:
+            log('queue lock held, skipping')
+            return 0
+    try:
+        if not os.path.isfile(QUEUE):
+            return 0
+        with open(QUEUE, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        keep, done = [], 0
+        for line in lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith('#'):
+                keep.append(line)
+                continue
+            url, section, show = parse_queue_line(stripped)
+            if download(url, section, show):
+                done += 1
+            else:
+                keep.append(line)
+        tmp = QUEUE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(keep) + ('\n' if keep else ''))
+        os.replace(tmp, QUEUE)
+        if done:
+            log('queue processed: %d done, %d remaining'
+                % (done, len([k for k in keep if k.strip()
+                              and not k.strip().startswith('#')])))
+        return 0
+    finally:
+        try:
+            os.rmdir(lock_dir)
+        except Exception:
+            pass
+
+
+def main(argv):
+    args = list(argv)
+    if not args or args[0] in ('-h', '--help', 'help'):
+        print(__doc__)
+        return 0
+    if args[0] == 'queue':
+        return process_queue()
+    if args[0] == 'add':
+        if len(args) < 2:
+            print('usage: wavec-download add URL [section] [show...]')
+            return 2
+        url = args[1]
+        section = args[2].lower() if len(args) > 2 else 'kids'
+        show = ' '.join(args[3:]) if len(args) > 3 else ''
+        os.makedirs(MEDIA_ROOT, exist_ok=True)
+        with open(QUEUE, 'a', encoding='utf-8') as f:
+            f.write('%s | %s | %s\n' % (url, section, show))
+        log('queued %s | %s | %s' % (url, section, show))
+        return 0
+    if args[0] == 'list':
+        for section in SECTIONS:
+            base = os.path.join(MEDIA_ROOT, section)
+            n, total = 0, 0
+            for dirpath, _, files in os.walk(base):
+                for name in files:
+                    if os.path.splitext(name)[1].lower() in (
+                            '.mp4', '.m4v', '.webm', '.mkv', '.mov'):
+                        n += 1
+                        total += os.path.getsize(
+                            os.path.join(dirpath, name))
+            print('%s: %d videos, %.1f GB' % (section, n, total / 1e9))
+        return 0
+    section, show, max_height, playlist, urls = 'kids', '', 720, False, []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == '--section' and i + 1 < len(args):
+            section = args[i + 1].lower(); i += 2
+        elif a == '--show' and i + 1 < len(args):
+            show = args[i + 1]; i += 2
+        elif a == '--max-height' and i + 1 < len(args):
+            max_height = int(args[i + 1]); i += 2
+        elif a == '--playlist':
+            playlist = True; i += 1
+        elif a.startswith('--'):
+            print('unknown option %s' % a)
+            return 2
+        else:
+            urls.append(a); i += 1
+    if not urls:
+        print('no URL given; see --help')
+        return 2
+    ok = all([download(u, section, show, max_height, playlist)
+              for u in urls])
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

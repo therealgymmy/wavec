@@ -714,7 +714,7 @@ enum VolumeLogic {
 
     static func symbolName(appGain: Double) -> String {
         let gain = clamp(appGain)
-        if level(forGain: gain) <= 3 {
+        if level(forGain: gain) <= 4 {
             return "speaker.wave.1.fill"
         }
         return "speaker.wave.2.fill"

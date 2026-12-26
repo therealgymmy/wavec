@@ -5,6 +5,25 @@ enum PodcastRoute: Hashable {
     case show(String)
 }
 
+/// Build 16: immediate visual acknowledgement for tap-to-play
+/// rows. The default watchOS List button highlight was not
+/// registering on Recent Episode rows (see rowTouchGesture),
+/// so the press state is explicit: pink wash + slight shrink
+/// while the finger is down, before playback starts.
+struct RowPressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background(
+                Color.pink.opacity(configuration.isPressed ? 0.30 : 0),
+                in: RoundedRectangle(cornerRadius: 10))
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12),
+                       value: configuration.isPressed)
+    }
+}
+
 /// Podcasts home order (the owner Dec 25, 14:19 PT):
 /// 1) Continue Listening, 2) Recent Episodes across shows,
 /// 3) Shows. Crown/touch scrolls the whole list; crown pages
@@ -71,6 +90,7 @@ struct PodcastsHomeView: View {
                                     .font(.title3)
                             }
                         }
+                        .buttonStyle(RowPressButtonStyle())
                         .id("pod-continue")
                     }
                 }
@@ -169,16 +189,24 @@ struct PodcastsHomeView: View {
 
 extension PodcastsHomeView {
     /// Claims the touch for a swipe-action row once the finger
-    /// has travelled horizontally past 6pt (build 14), still
-    /// before the root pager's 18pt drag threshold, and holds
+    /// has travelled horizontally past the claim threshold,
+    /// still before the root pager's 18pt drag threshold, and holds
     /// ownership 0.4s past release so the pager's onEnded
     /// cannot page from the same flick. A plain tap is never
     /// claimed: builds 11–13 claimed at touch-down, so tapping
     /// a revealed action at the screen edge read as an
     /// edge-origin touch, emptied the swipe-action content
     /// mid-tap, and the button never fired (the owner Dec 26:
-    /// slid-open episode, Play tap did nothing). Tap and
-    /// vertical list scroll still work (simultaneous gesture).
+    /// slid-open episode, Play tap did nothing). Build 16:
+    /// the gesture itself also needs a non-zero minimum
+    /// distance — DragGesture(minimumDistance: 0) simultaneous
+    /// with a List row Button cancels the button press at
+    /// touch-down on watchOS, so plain Recent Episode row taps
+    /// did nothing at all (no press highlight, no play), while
+    /// Continue/show/music rows without this gesture tapped
+    /// fine. 10pt leaves taps with the button and still claims
+    /// row swipes before the pager's 18pt threshold. Vertical
+    /// list scroll still works (simultaneous gesture).
     /// Build 12: origin is read in global screen coordinates;
     /// an edge-zone origin is yielded to the pager (row does
     /// not claim it) and swipe actions are suppressed until
@@ -186,7 +214,9 @@ extension PodcastsHomeView {
     /// page slides. Generation counter guards both tails
     /// against a following touch.
     private var rowTouchGesture: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+        DragGesture(minimumDistance: CGFloat(
+                NavigationLogic.rowTouchGestureMinimumDistance),
+                        coordinateSpace: .global)
             .onChanged { value in
                 guard !rowTouchActive,
                       NavigationLogic.shouldClaimRowTouch(
@@ -219,6 +249,29 @@ extension PodcastsHomeView {
             }
     }
 
+#if DEBUG
+    @ViewBuilder
+    private func swipeMockAction(_ symbol: String, label: String,
+                                 color: Color) -> some View {
+        if MockSeed.screen == "podcasts-swipe-short" {
+            VStack(spacing: 1) {
+                Image(systemName: symbol)
+                Text(label).font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(width: 46, height: 44)
+            .background(color,
+                        in: RoundedRectangle(cornerRadius: 10))
+        } else {
+            Image(systemName: symbol)
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 44)
+                .background(color,
+                            in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+#endif
+
     private func recentRow(show: Show, episode: Episode) -> some View {
         let played = podcasts.isPlayed(episode.id)
         let progress = podcasts.progress(for: episode.id)
@@ -227,7 +280,8 @@ extension PodcastsHomeView {
         // Screenshot proof only: forced revealed-actions state
         // (swipeActions has no programmatic reveal in sim).
         let forceSwipeReveal = MockSeed.isEnabled
-            && MockSeed.screen == "podcasts-swipe"
+            && (MockSeed.screen == "podcasts-swipe"
+                || MockSeed.screen == "podcasts-swipe-short")
             && podcasts.recentEpisodes.first?.episode.id == episode.id
 #else
         let forceSwipeReveal = false
@@ -244,29 +298,23 @@ extension PodcastsHomeView {
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                // Build 14 revealed order: Mark · Download ·
-                // Play (Play at the trailing edge).
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 44)
-                    .background(Color.green,
-                                in: RoundedRectangle(cornerRadius: 10))
-                Image(systemName: "arrow.down.circle.fill")
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 44)
-                    .background(Color.blue,
-                                in: RoundedRectangle(cornerRadius: 10))
-                Image(systemName: "play.fill")
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 44)
-                    .background(Color.pink,
-                                in: RoundedRectangle(cornerRadius: 10))
+                // Revealed: Mark · Download only (build 16,
+                // no Play action — row tap plays). Icon-only
+                // 36pt shipped after comparing icon+short-
+                // label 46pt (--mock-screen=podcasts-swipe-short).
+                swipeMockAction("checkmark.circle.fill",
+                                label: "Mark", color: .green)
+                swipeMockAction("arrow.down.circle.fill",
+                                label: "Save", color: .blue)
             })
         }
         return AnyView(Button {
             // Tap = play/resume + jump to Now Playing (same
             // entry point as Continue / show detail rows).
-            state.playEpisode(episode, show: show)
+            // forcePlay: tapping the loaded, paused episode
+            // resumes it instead of only navigating.
+            state.playEpisode(episode, show: show,
+                              forcePlay: true)
         } label: {
             HStack(spacing: 9) {
                 ArtworkView(
@@ -310,51 +358,45 @@ extension PodcastsHomeView {
             // Build 12: an edge-origin touch belongs to the
             // pager; suppress row actions for its duration.
             if !edgeTouchActive {
-                // Build 14: explicit Play in the revealed
-                // actions (declared first = trailing edge, so
-                // the row reads Mark · Download · Play).
-                // Tapping the row itself while actions are
-                // revealed only closes them in a SwiftUI List,
-                // which read as a dead play button.
-                Button {
-                    state.playEpisode(episode, show: show,
-                                      forcePlay: true)
-                } label: {
-                    Label("Play", systemImage: "play.fill")
-                }
-                .tint(.pink)
+                // Build 16 (owner correction): swipe actions
+                // are Download + Mark only — NO Play action.
+                // Playing is tapping the episode row itself.
+                // Icon-only so the two actions are smaller /
+                // less crammed on the Ultra screen.
                 if downloaded {
                     Button(role: .destructive) {
                         downloads.deleteEpisode(
                             id: episode.id,
                             audioUrl: episode.audioUrl)
                     } label: {
-                        Label("Remove download",
-                              systemImage: "trash")
+                        Image(systemName: "trash")
                     }
+                    .accessibilityLabel("Remove download")
                 } else {
                     Button {
                         // Secondary: download only, never
                         // navigates.
                         state.downloadEpisode(episode, show: show)
                     } label: {
-                        Label("Download",
-                              systemImage: "arrow.down.circle")
+                        Image(systemName: "arrow.down.circle")
                     }
                     .tint(.blue)
+                    .accessibilityLabel("Download")
                 }
                 Button {
                     podcasts.markPlayed(episodeId: episode.id,
                                         played: !played)
                     Task { await state.flushPodcastSync() }
                 } label: {
-                    Label(played ? "Mark unplayed" : "Mark played",
-                          systemImage: played
-                            ? "circle" : "checkmark.circle")
+                    Image(systemName: played
+                          ? "circle" : "checkmark.circle")
                 }
                 .tint(.green)
+                .accessibilityLabel(played ? "Mark unplayed"
+                                    : "Mark played")
             }
         }
+        .buttonStyle(RowPressButtonStyle())
         .simultaneousGesture(rowTouchGesture))
     }
 
@@ -427,7 +469,8 @@ struct ShowDetailView: View {
         let progress = podcasts.progress(for: episode.id)
         let downloaded = downloads.localUrl(episode: episode) != nil
         return Button {
-            state.playEpisode(episode, show: show)
+            state.playEpisode(episode, show: show,
+                              forcePlay: true)
         } label: {
             HStack(spacing: 9) {
                 ArtworkView(
@@ -489,44 +532,40 @@ struct ShowDetailView: View {
                 }
             }
         }
+        .buttonStyle(RowPressButtonStyle())
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            // Build 14: explicit Play at the trailing edge
-            // (Mark · Download · Play), same as Recent rows —
-            // tapping the row while actions are revealed only
-            // closes them, it never plays.
-            Button {
-                state.playEpisode(episode, show: show,
-                                  forcePlay: true)
-            } label: {
-                Label("Play", systemImage: "play.fill")
-            }
-            .tint(.pink)
+            // Build 16: Download + Mark only, no Play swipe
+            // action — row tap plays (same as Recent rows).
             if downloaded {
                 Button(role: .destructive) {
                     downloads.deleteEpisode(
                         id: episode.id, audioUrl: episode.audioUrl)
                 } label: {
-                    Label("Remove download", systemImage: "trash")
+                    Image(systemName: "trash")
                 }
+                .accessibilityLabel("Remove download")
             } else {
                 Button {
                     // Secondary control: download + artwork cache,
                     // never navigates to Now Playing.
                     state.downloadEpisode(episode, show: show)
                 } label: {
-                    Label("Download", systemImage: "arrow.down.circle")
+                    Image(systemName: "arrow.down.circle")
                 }
                 .tint(.blue)
+                .accessibilityLabel("Download")
             }
             Button {
                 podcasts.markPlayed(
                     episodeId: episode.id, played: !played)
                 Task { await state.flushPodcastSync() }
             } label: {
-                Label(played ? "Mark unplayed" : "Mark played",
-                      systemImage: played ? "circle" : "checkmark.circle")
+                Image(systemName: played
+                      ? "circle" : "checkmark.circle")
             }
             .tint(.green)
+            .accessibilityLabel(played ? "Mark unplayed"
+                                : "Mark played")
         }
     }
 }

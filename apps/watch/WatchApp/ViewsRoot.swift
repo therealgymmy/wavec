@@ -72,7 +72,8 @@ struct RootView: View {
 #if DEBUG
         if MockSeed.isEnabled,
            ["podcasts", "podcasts-hints", "show",
-             "podcasts-mid", "podcasts-shows", "podcasts-swipe"]
+             "podcasts-mid", "podcasts-shows", "podcasts-swipe",
+             "podcasts-swipe-short"]
                .contains(MockSeed.screen) {
             return .podcasts
         }

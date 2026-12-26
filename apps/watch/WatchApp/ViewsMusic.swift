@@ -218,6 +218,7 @@ struct TrackListView: View {
                         }
                     }
                 }
+                .buttonStyle(RowPressButtonStyle())
                 .disabled(!track.isWatchPlayable)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     if downloads.isDownloaded(track: track) {

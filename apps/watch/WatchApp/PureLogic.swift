@@ -980,6 +980,18 @@ enum NavigationLogic {
     /// mid-tap, so the button never fired.
     static let rowTouchClaimThreshold = 6.0
 
+    /// Build 16 (the owner Dec 26): the row-claim DragGesture
+    /// must NOT use minimumDistance 0. A zero-distance drag
+    /// attached with simultaneousGesture to a List row Button
+    /// wins gesture arbitration at touch-down on watchOS and
+    /// cancels the button's press, so plain taps on Recent
+    /// Episode rows were never acknowledged (no highlight, no
+    /// play) even though shouldClaimRowTouch correctly said
+    /// "not a swipe". 10pt keeps taps (and tap jitter) with
+    /// the button while still claiming a horizontal row swipe
+    /// before the root pager's 18pt threshold.
+    static let rowTouchGestureMinimumDistance = 10.0
+
     static func shouldClaimRowTouch(translationX: Double,
                                     translationY: Double) -> Bool {
         let horizontal = abs(translationX)
@@ -987,9 +999,11 @@ enum NavigationLogic {
             && horizontal >= abs(translationY)
     }
 
-    /// An explicit Play action (revealed swipe Play, Continue
-    /// Listening) on the already-loaded episode must resume it
-    /// when paused; a plain row tap stays navigate-only.
+    /// An explicit play entry (Continue Listening and, since
+    /// build 16, a plain episode row tap — there is no Play
+    /// swipe action)
+    /// on the already-loaded episode must resume it when
+    /// paused instead of only navigating.
     static func shouldResumeLoaded(forcePlay: Bool,
                                    isPlaying: Bool) -> Bool {
         forcePlay && !isPlaying

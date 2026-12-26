@@ -1042,8 +1042,16 @@ final class PureLogicTests: XCTestCase {
             translationX: 12, translationY: 5))
         XCTAssertLessThan(
             NavigationLogic.rowTouchClaimThreshold, 18)
-        // Explicit Play resumes only when paused; row tap
-        // (forcePlay false) never changes play state.
+        // Build 16 regression: the claim gesture's minimum
+        // distance must be > 0 (a zero-distance drag cancels
+        // the row Button's press, so taps never register) and
+        // still claim before the pager's 18pt threshold.
+        XCTAssertGreaterThan(
+            NavigationLogic.rowTouchGestureMinimumDistance, 0)
+        XCTAssertLessThan(
+            NavigationLogic.rowTouchGestureMinimumDistance, 18)
+        // Explicit Play (incl. build 16 row taps, forcePlay
+        // true) resumes only when paused.
         XCTAssertTrue(NavigationLogic.shouldResumeLoaded(
             forcePlay: true, isPlaying: false))
         XCTAssertFalse(NavigationLogic.shouldResumeLoaded(

@@ -331,14 +331,23 @@ final class AppState: ObservableObject {
                     self.playPlaylist(MockSeed.playlists[0],
                                       startAt: MockSeed.tracks[4].id)
                 case "episode":
-                    // Revealed swipe Play on a not-loaded episode.
+                    // Row-tap play on a not-loaded episode (legacy name).
+                    if let show = self.podcasts.shows.first {
+                        self.playEpisode(MockSeed.episodes[0],
+                                         show: show,
+                                         forcePlay: true)
+                    }
+                case "episode-row-tap":
+                    // Build 16: plain Recent Episodes row tap
+                    // entry point (forcePlay) on a not-loaded
+                    // episode: must play + page to Now Playing.
                     if let show = self.podcasts.shows.first {
                         self.playEpisode(MockSeed.episodes[0],
                                          show: show,
                                          forcePlay: true)
                     }
                 case "episode-play-loaded":
-                    // Revealed swipe Play on the loaded, paused
+                    // Row tap on the loaded, paused
                     // episode (pair with --mock-screen=
                     // nowpodpaused): must resume, not just
                     // navigate (build 14 regression proof).

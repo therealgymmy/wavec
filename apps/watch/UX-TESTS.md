@@ -65,8 +65,14 @@ UI tests, and marked as such — never silently "passed".
 - [ ] Download/artwork stats, clear cache, unpair confirmation
 
 ### Complication
-- [ ] Logo only, thinner purple arc inside outline border, no title/badge
-- [ ] Arc fraction correct at 0/50/95%, paused/idle dimmed states
+- [ ] Logo only, purple bezel arc (system widgetLabel), no title/badge;
+      gate greps shipped widget for widgetLabel+timerInterval
+      (build 14–17 self-drawn ring shipped invisible progress
+      while mock screenshots showed a bezel arc — never again)
+- [ ] Arc fraction correct at 0/25/50/95%, paused/idle/AOD states,
+      rectangular family bar (screenshot matrix, inspected)
+- [ ] Snapshot republished when duration becomes known and on
+      launch (duration-0 snapshot reads idle = no arc)
 - [ ] Tap lands Now Playing only with a real queue, else home
 
 ### Offline / downloads

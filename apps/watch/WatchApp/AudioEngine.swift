@@ -695,8 +695,14 @@ final class AudioEngine: NSObject, ObservableObject {
                 guard let self, self.current != nil else { return }
                 self.position = time.seconds.isFinite ? time.seconds : 0
                 if let itemDuration = self.player.currentItem?.duration.seconds,
-                   itemDuration.isFinite, itemDuration > 0 {
+                   itemDuration.isFinite, itemDuration > 0,
+                   abs(itemDuration - self.duration) > 0.5 {
+                    // Duration just became known (or corrected):
+                    // republish, or a snapshot saved with
+                    // duration 0 reads idle in the widget and
+                    // the complication arc never appears.
                     self.duration = itemDuration
+                    self.updateNowPlaying()
                 }
                 self.reportProgress(force: false)
             }
@@ -869,7 +875,11 @@ final class AudioEngine: NSObject, ObservableObject {
     /// clear any stale complication snapshot to idle. A live queue
     /// (background playback) is left untouched.
     func publishComplicationIdleIfNoQueue() {
-        if current == nil { publishComplicationSnapshot(force: true) }
+        // Force-publish either way: heals a stale/idle snapshot
+        // left by a previous build or a killed app, so the
+        // complication never sits on an empty track while a
+        // queue exists.
+        publishComplicationSnapshot(force: true)
     }
 
     /// Write the App Group snapshot + reload the complication, but

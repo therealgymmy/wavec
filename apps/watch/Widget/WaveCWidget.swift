@@ -2,20 +2,22 @@ import SwiftUI
 import WidgetKit
 
 /// WaveC complication. Corner family is the hero (the owner Dec 25):
-/// logo only inside a purple progress arc — no title (build 9),
-/// no play/pause badge (build 12). Build 14 (the owner Dec 26):
-/// the arc gets a light border/outline and the purple bar
-/// itself is thinner. A system-rendered widgetLabel arc cannot
-/// be outlined (WidgetKit picks a single label view and styles
-/// it itself), so the corner arc is drawn here: an outlined
-/// track ring with the thinner purple fill centered in it,
-/// logo inside. While playing the provider precomputes ~20s
-/// timeline entries so the arc still advances between the
-/// app's transition reloads (track change / play / pause /
-/// seek / speed / stop). Playing vs paused reads from the arc
-/// only (advancing bright purple vs static muted purple);
-/// idle is logo + empty outlined track. Tap opens the app
-/// (no fake interactive resume). Real face is final proof.
+/// logo only, purple progress arc hugging the bezel corner —
+/// no title (build 9), no play/pause badge (build 12).
+/// Build 14 replaced the system widgetLabel arc with a
+/// self-drawn outlined ring around the logo to get a light
+/// border + thinner bar; on-wrist (build 17, owner Dec 26)
+/// that read as "app icon surrounded by a circle" with no
+/// visible progress — the 1.7pt fill inside a white border
+/// vanished at corner size, and the approved mock harness
+/// drew a bezel arc the shipped widget never drew. Build 18
+/// restores the system widgetLabel arc (builds <=13, proven
+/// on-wrist): system-orients per corner, system-animates
+/// from the timer interval, thin via vertical scale. The
+/// outline is dropped — a visible bar beats an outlined
+/// invisible one. Playing vs paused reads from the arc only
+/// (advancing bright purple vs static purple); idle is logo
+/// + empty track. Tap opens the app. Real face is final proof.
 struct WaveCEntry: TimelineEntry {
     var date: Date
     var snapshot: NowPlayingSnapshot
@@ -39,22 +41,20 @@ struct WaveCProvider: TimelineProvider {
                      completion: @escaping (Timeline<WaveCEntry>) -> Void) {
         let now = Date()
         let snapshot = NowPlayingSnapshotStore.load()
-        // Build 14: self-drawn arc advances via precomputed
-        // ~20s entries while playing, then wake just after the
-        // end as a fallback (the app normally reloads us on
-        // track change first). Paused/idle: single entry,
-        // never — the app reloads on the next transition.
-        let dates = ComplicationProgress.timelineDates(
-            snapshot, now: now)
-        let entries = dates.map {
-            WaveCEntry(date: $0, snapshot: snapshot)
-        }
+        // Build 18: corner arc is system-rendered again via
+        // widgetLabel ProgressView(timerInterval:) — the system
+        // animates it along the bezel with zero reloads between
+        // transitions, and orients it per corner (a self-drawn
+        // view cannot know which corner it sits in). Wake at
+        // track end as fallback; paused/idle: never — the app
+        // reloads on the next transition.
+        let entry = WaveCEntry(date: now, snapshot: snapshot)
         if let end = ComplicationProgress.endDate(snapshot, now: now) {
             completion(Timeline(
-                entries: entries,
+                entries: [entry],
                 policy: .after(end.addingTimeInterval(2))))
         } else {
-            completion(Timeline(entries: entries, policy: .never))
+            completion(Timeline(entries: [entry], policy: .never))
         }
     }
 }
@@ -104,56 +104,35 @@ struct WaveCWidgetView: View {
         // 2.5pt). Logo stays dimmed.
         if dimmed {
             return Self.arcPurple.opacity(
-                snapshot.isPlaying && !idle ? 0.7 : 0.45)
+                snapshot.isPlaying && !idle ? 0.85 : 0.6)
         }
         return snapshot.isPlaying && !idle
-            ? Self.arcPurple : Self.arcPurple.opacity(0.55)
+            ? Self.arcPurple : Self.arcPurple.opacity(0.85)
     }
-    /// Build 14 outline: light border ring the thinner purple
-    /// bar sits centered inside — reads as an outline of the
-    /// bar, not a second thick ring (3.4pt track, 1.7pt bar,
-    /// ~0.85pt of border showing on each side).
-    private var arcBorder: Color {
-        Color.white.opacity(dimmed ? 0.22 : 0.38)
-    }
-    private var arcTrack: Color {
-        Color.white.opacity(dimmed ? 0.10 : 0.16)
-    }
-
     private var corner: some View {
-        // Build 12: logo only, no badge, no title. Build 14:
-        // self-drawn outlined arc ring around the logo
-        // (system widgetLabel arcs cannot be outlined);
-        // logo 25x12.5 inside the 40pt ring so bar and logo
-        // never touch, fixed frame so nothing jumps between
-        // idle/playing/paused.
-        ZStack {
-            Circle()
-                .stroke(arcTrack, lineWidth: 3.4)
-            Circle()
-                .stroke(arcBorder, lineWidth: 3.4)
-                .mask {
-                    Circle()
-                        .trim(from: 0, to: max(fraction, 0.001))
-                        .stroke(style: StrokeStyle(
-                            lineWidth: 4.2, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
+        // Logo only; the progress arc is the system-rendered
+        // widgetLabel below, curved along the bezel. Fixed
+        // frame so nothing jumps between idle/playing/paused.
+        WaveCLogoMark(width: 30, height: 15)
+            .opacity(dimmed ? 0.65 : 1)
+            .frame(width: 36, height: 36)
+            .accessibilityLabel(idle ? "WaveC"
+                : snapshot.isPlaying ? "WaveC playing"
+                : "WaveC paused")
+            .widgetLabel {
+                if !idle, snapshot.isPlaying,
+                   let interval = ComplicationProgress.timerInterval(
+                       snapshot, now: entry.date) {
+                    ProgressView(timerInterval: interval,
+                                 countsDown: false)
+                        .tint(arcTint)
+                        .scaleEffect(x: 1, y: 0.55)
+                } else {
+                    ProgressView(value: fraction)
+                        .tint(arcTint)
+                        .scaleEffect(x: 1, y: 0.55)
                 }
-                .opacity(fraction > 0 ? 1 : 0)
-            if fraction > 0 {
-                Circle()
-                    .trim(from: 0, to: fraction)
-                    .stroke(arcTint, style: StrokeStyle(
-                        lineWidth: 1.7, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
             }
-            WaveCLogoMark(width: 25, height: 12.5)
-                .opacity(dimmed ? 0.65 : 1)
-        }
-        .frame(width: 40, height: 40)
-        .accessibilityLabel(idle ? "WaveC"
-            : snapshot.isPlaying ? "WaveC playing"
-            : "WaveC paused")
     }
 
     private var circular: some View {

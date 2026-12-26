@@ -140,10 +140,17 @@ final class GestureMatrixTests: XCTestCase {
         // and element.tap() fails scrolling them visible.
         // Two icon actions: Mark center ~0.47 width, Download
         // ~0.82 width, at the row's vertical center.
-        app.windows.firstMatch.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.47, dy: y))
-            .tap()
-        sleep(1)
+        // Retry the coordinate tap: a single tap at 0.47
+        // intermittently misses in the full suite (build 18
+        // gate: failed twice in-suite, passed alone). Success
+        // = swipe actions dismiss after Mark.
+        for dx in [0.47, 0.42, 0.52] {
+            app.windows.firstMatch.coordinate(
+                withNormalizedOffset: CGVector(dx: dx, dy: y))
+                .tap()
+            sleep(1)
+            if !app.buttons["Download"].exists { break }
+        }
         // List can shift after Mark; re-query the same row
         // by title and swipe its current frame.
         for _ in 0..<3 {

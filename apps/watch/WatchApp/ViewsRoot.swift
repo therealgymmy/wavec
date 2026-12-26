@@ -1115,8 +1115,13 @@ struct ArtworkView: View {
 /// draws the same outlined arc as a ring around the logo;
 /// this harness shows it at face-corner scale for review —
 /// on-wrist is final proof.
-/// Screens: comp0 comp50 comp95 comppaused compidle
-/// compaod comp50br (bottom-right).
+/// Screens: comp0 comp25 comp50 comp95 comppaused compidle
+/// compaod comp50br (bottom-right) comprect (rectangular).
+/// Build 18: shipped corner is the system widgetLabel bezel
+/// arc again; this harness mirrors that geometry (it cannot
+/// render widgetLabel itself). The gate also greps the
+/// widget source for widgetLabel so mock and shipped design
+/// cannot silently diverge again (build 14-17 ring bug).
 struct ComplicationPreviewView: View {
     var screen: String
     private let faceW: CGFloat = 205
@@ -1125,6 +1130,7 @@ struct ComplicationPreviewView: View {
     private var fraction: Double {
         switch screen {
         case "comp0": return 0.02
+        case "comp25": return 0.25
         case "comp95": return 0.95
         case "compidle": return 0
         default: return 0.5
@@ -1179,7 +1185,11 @@ struct ComplicationPreviewView: View {
                     .foregroundStyle(.white.opacity(dimmed ? 0.3 : 0.75))
             }
             .position(x: bottomRight ? 32 : faceW - 32, y: faceH - 32)
-            cornerComplication
+            if screen == "comprect" {
+                rectangularComplication
+            } else {
+                cornerComplication
+            }
         }
         .frame(width: faceW, height: faceH)
         .ignoresSafeArea()
@@ -1227,6 +1237,32 @@ struct ComplicationPreviewView: View {
                 .opacity(dimmed ? 0.65 : 1)
                 .position(glyphCenter)
         }
+    }
+
+
+    /// Rectangular family mirror: logo + title, artist,
+    /// progress bar in capsule outline (build 14 treatment,
+    /// kept — rectangular has room for it).
+    private var rectangularComplication: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                logoMark
+                Text("Morning Mix").font(.headline).lineLimit(1)
+            }
+            Text("Example Artist")
+                .font(.caption2).foregroundStyle(.secondary)
+                .lineLimit(1)
+            ProgressView(value: 0.5)
+                .tint(arcColor)
+                .scaleEffect(x: 1, y: 0.55)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule().stroke(
+                        Color.white.opacity(0.32), lineWidth: 0.8))
+        }
+        .frame(width: 150)
+        .position(x: faceW / 2, y: faceH - 60)
     }
 
     /// WaveC logo capsules (mirrors Widget/WaveCLogoMark,

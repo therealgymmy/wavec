@@ -54,6 +54,13 @@ else
 fi
 
 echo "== Stage 2: UI gesture injection =="
+# Fresh app container before UI tests: played/download state
+# persisted across gate runs flips Mark played/unplayed and
+# makes the suite order-dependent (build 18 gate flake).
+GATE_APP="$DD/Build/Products/Debug-watchsimulator/WaveC Watch App.app"
+GATE_BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" \
+  "$GATE_APP/Info.plist" 2>/dev/null)
+[ -n "$GATE_BUNDLE" ] && xcrun simctl uninstall "$UDID" "$GATE_BUNDLE" >/dev/null 2>&1
 rm -rf "$OUT/uitests.xcresult"
 xcodebuild test -project WaveCWatch.xcodeproj -scheme WaveCWatchApp \
   -configuration Debug \
@@ -89,7 +96,8 @@ if [ -d "$APP" ] && [ -n "$BUNDLE" ]; then
   SHOTS=0
   for screen in music playlist podcasts podcasts-mid podcasts-shows \
       show nowplaying nowpaused nowpodcast nowvolume nowvolumesheet \
-      settings settings-diag comp50 comp95; do
+      settings settings-diag comp0 comp25 comp50 comp95 \
+      comppaused compidle compaod comprect; do
     xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null; sleep 1
     xcrun simctl launch "$UDID" "$BUNDLE" --mock \
       --mock-screen=$screen >/dev/null 2>&1
@@ -100,7 +108,7 @@ if [ -d "$APP" ] && [ -n "$BUNDLE" ]; then
     fi
   done
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null
-  if [ $SHOTS -ge 14 ]; then
+  if [ $SHOTS -ge 20 ]; then
     row "Screenshot matrix captured" PASS \
       "$SHOTS screens in $OUT — operator must inspect each"
   else
@@ -108,6 +116,20 @@ if [ -d "$APP" ] && [ -n "$BUNDLE" ]; then
   fi
 else
   row "Screenshot matrix captured" UNPROVEN "app bundle not found"
+fi
+
+echo "== Stage 4: complication structure =="
+# Build 14-17 bug: mock harness drew a bezel arc while the
+# shipped widget drew a ring around the logo — progress
+# invisible on-wrist, screenshots green. The shipped corner
+# MUST be the system widgetLabel arc the harness mirrors.
+if grep -q "widgetLabel" Widget/WaveCWidget.swift \
+   && grep -q "timerInterval" Widget/WaveCWidget.swift; then
+  row "Complication corner = system bezel arc" PASS \
+    "widgetLabel + timerInterval in shipped widget"
+else
+  row "Complication corner = system bezel arc" FAIL \
+    "widgetLabel/timerInterval missing in Widget/WaveCWidget.swift"
 fi
 
 echo ""

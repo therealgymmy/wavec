@@ -75,10 +75,10 @@ final class DownloadManager: NSObject, ObservableObject {
     /// track and re-enqueues urgent with bounded backoff.
     var onAuthFailure: ((Job) -> Void)?
 
-    static var urgentSessionId: String {
+    nonisolated static var urgentSessionId: String {
         (Bundle.main.bundleIdentifier ?? "wavecwatch") + ".downloads"
     }
-    static var topupSessionId: String { urgentSessionId + ".topup" }
+    nonisolated static var topupSessionId: String { urgentSessionId + ".topup" }
 
     @Published private(set) var downloadedTrackIds: Set<String> = []
     @Published private(set) var downloadedEpisodeIds: Set<String> = []

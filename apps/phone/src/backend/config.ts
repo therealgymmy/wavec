@@ -35,6 +35,9 @@ export interface BackendConfig {
 }
 
 const KEY = 'wavec.backend.v1';
+/** Pre-rename storage key: in-place updates from the legacy build must
+ *  keep pairing, so load falls back to it and migrates forward. */
+const LEGACY_KEY = 'chubby-sound.backend.v1';
 const STORE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
   // Derived from the bundle ID so forks get their own Keychain service;
@@ -67,6 +70,7 @@ async function clearStaleKeychainOnReinstall(): Promise<void> {
     const marker = new File(Paths.document, 'backend-pairing-marker.txt');
     if (!marker.exists) {
       await SecureStore.deleteItemAsync(KEY, STORE_OPTIONS).catch(() => undefined);
+      await SecureStore.deleteItemAsync(LEGACY_KEY, STORE_OPTIONS).catch(() => undefined);
       marker.create({ intermediates: true });
       await marker.write('1');
     }
@@ -81,7 +85,16 @@ export function loadBackendConfig(): Promise<BackendConfig | null> {
     loadPromise = (async () => {
       await clearStaleKeychainOnReinstall();
       try {
-        const raw = await SecureStore.getItemAsync(KEY, STORE_OPTIONS);
+        let raw = await SecureStore.getItemAsync(KEY, STORE_OPTIONS);
+        if (!raw) {
+          // Legacy build stored pairing under the old key; migrate it
+          // forward so an in-place update never forces a re-pair.
+          raw = await SecureStore.getItemAsync(LEGACY_KEY, STORE_OPTIONS);
+          if (raw) {
+            await SecureStore.setItemAsync(KEY, raw, STORE_OPTIONS).catch(() => undefined);
+            await SecureStore.deleteItemAsync(LEGACY_KEY, STORE_OPTIONS).catch(() => undefined);
+          }
+        }
         if (!raw) {
           cached = null;
           return cached;
@@ -177,7 +190,7 @@ export async function pairWithBackend(input: {
   try {
     const health = await fetch(`${backendUrl}/v2/health`);
     const healthBody = (await health.json().catch(() => null)) as { service?: string } | null;
-    if (!health.ok || healthBody?.service !== 'wavec') {
+    if (!health.ok || (healthBody?.service !== 'wavec' && healthBody?.service !== 'chubby-sound')) {
       return { ok: false, error: 'That address is not a WaveC backend.' };
     }
     const res = await fetch(`${backendUrl}/v2/pair/redeem`, {
@@ -230,6 +243,7 @@ export async function pairWithBackend(input: {
 export async function disconnectBackend(): Promise<void> {
   try {
     await SecureStore.deleteItemAsync(KEY, STORE_OPTIONS);
+    await SecureStore.deleteItemAsync(LEGACY_KEY, STORE_OPTIONS);
   } catch {
     // Still clear the in-memory copy below.
   }

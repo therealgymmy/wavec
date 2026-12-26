@@ -369,7 +369,8 @@ export function parsePairingPayload(raw: string): { backend?: string; pairingCod
       return null;
     }
   }
-  if (text.startsWith('wavecpair://') || text.startsWith('wavec://pair')) {
+  if (text.startsWith('wavecpair://') || text.startsWith('wavec://pair') ||
+      text.startsWith('chubbysound://pair')) {
     try {
       const url = new URL(text);
       const backend = url.searchParams.get('backend') ?? undefined;

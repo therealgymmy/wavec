@@ -76,7 +76,7 @@
     "runtimeVersion": {
       "policy": "fingerprint"
     },
-    "scheme": "wavec",
+    "scheme": ["wavec", "chubbysound"],
     "slug": "wavec",
     "updates": {
       "checkAutomatically": "ON_LOAD",

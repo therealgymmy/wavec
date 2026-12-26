@@ -41,7 +41,9 @@ module.exports = ({ config }) => {
   const scheme = process.env.WAVEC_SCHEME || local.scheme;
   const appleTeamId = real(process.env.WAVEC_APPLE_TEAM_ID) || real(local.appleTeamId);
   if (appName) config.name = appName;
-  if (scheme) config.scheme = scheme;
+  // Register the configured scheme plus both current and legacy
+  // pairing schemes so existing pairing QRs/deep links keep working.
+  config.scheme = [...new Set([scheme, 'wavec', 'chubbysound'].filter(Boolean))];
   config.ios = { ...config.ios };
   config.android = { ...config.android };
   if (appleTeamId) {

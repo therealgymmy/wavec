@@ -137,6 +137,11 @@ test('pairing payload: JSON, link, and bare code parse; junk rejected', () => {
   const link = pairingDeepLink({ v: 1, backend: 'https://music.example.com', pairingCode: 'ABCDE-FGHJK', kind: 'phone' });
   assert.ok(link.startsWith('wavec://pair?'));
   assert.deepEqual(parsePairingPayload(link), { backend: 'https://music.example.com', pairingCode: 'ABCDE-FGHJK' });
+  // Legacy scheme QRs from pre-rename builds still parse.
+  assert.deepEqual(
+    parsePairingPayload('chubbysound://pair?backend=https%3A%2F%2Fmusic.example.com&code=ABCDE-FGHJK'),
+    { backend: 'https://music.example.com', pairingCode: 'ABCDE-FGHJK' },
+  );
   assert.equal(parsePairingPayload('hello world this is not a code!!'), null);
   assert.equal(parsePairingPayload(''), null);
 });

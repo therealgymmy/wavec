@@ -76,7 +76,8 @@ final class APIClient {
         let health = try await request(
             url: backendUrl + "/v2/health", method: "GET", token: nil, body: nil)
         struct Health: Decodable { var service: String? }
-        guard (try? JSONDecoder().decode(Health.self, from: health))?.service == "wavec"
+        let service = (try? JSONDecoder().decode(Health.self, from: health))?.service
+        guard service == "wavec" || service == "chubby-sound"
         else { throw APIError.notWaveCBackend }
 
         let body = try JSONSerialization.data(

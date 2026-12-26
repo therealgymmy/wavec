@@ -12,6 +12,14 @@ enum KeychainStore {
     private static var service: String {
         (Bundle.main.bundleIdentifier ?? "wavecwatch") + ".backend"
     }
+    /// Legacy builds stored the token under the container bundle ID
+    /// (watch bundle minus ".watchkitapp") + ".backend". In-place
+    /// updates must keep pairing, so load falls back to it.
+    private static var legacyService: String? {
+        guard let bundle = Bundle.main.bundleIdentifier,
+              bundle.hasSuffix(".watchkitapp") else { return nil }
+        return String(bundle.dropLast(".watchkitapp".count)) + ".backend"
+    }
     private static let account = "device-token"
 
     static func saveToken(_ token: String) -> Bool {
@@ -29,7 +37,7 @@ enum KeychainStore {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    static func loadToken() -> String? {
+    private static func loadToken(service: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -44,13 +52,32 @@ enum KeychainStore {
         return String(data: data, encoding: .utf8)
     }
 
+    static func loadToken() -> String? {
+        if let token = loadToken(service: service) { return token }
+        // Legacy service fallback; migrate forward on first read.
+        guard let legacyService, legacyService != service,
+              let token = loadToken(service: legacyService)
+        else { return nil }
+        if saveToken(token) {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: legacyService,
+                kSecAttrAccount as String: account,
+            ]
+            SecItemDelete(query as CFDictionary)
+        }
+        return token
+    }
+
     static func deleteToken() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
+        for svc in [service, legacyService].compactMap({ $0 }) {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: svc,
+                kSecAttrAccount as String: account,
+            ]
+            SecItemDelete(query as CFDictionary)
+        }
     }
 }
 

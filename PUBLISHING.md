@@ -1,7 +1,10 @@
 # Publishing WaveC to GitHub — prep checklist
 
-Prepare-only document. Nothing here has been pushed; the owner makes
-the decisions in §1 first, then an agent executes §2–§4 in order.
+Published Dec 26, 2026: repo
+<https://github.com/therealgymmy/wavec> (public), showcase
+<https://therealgymmy.github.io/wavec/> (GitHub Pages, `main` /
+`/docs`), release v1.0.0. The checklist below is kept as the record
+of how it was published.
 
 ## 1. Owner decisions (blocking)
 

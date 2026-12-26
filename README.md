@@ -14,8 +14,9 @@ child's profile. Lost watch? Revoke that one device from the admin
 phone. Done.
 
 Showcase page (screenshots, architecture, copy-paste agent prompt):
-[`docs/index.html`](docs/index.html) — published via GitHub Pages
-from the `docs/` folder once enabled.
+<https://therealgymmy.github.io/wavec/> (source:
+[`docs/index.html`](docs/index.html), published via GitHub Pages
+from the `docs/` folder).
 
 ## Point your agent here
 

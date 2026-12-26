@@ -1,6 +1,6 @@
 // Scrolling playlist-name regression — run: npm test (node:test).
-// Dec 19 2026 screenshot: "A Very Long Playlist Title Indeed" truncated
-// to "A Dance of Poem an..." in the library playlist card. Long
+// Dec 19 2026 screenshot: a long playlist name truncated
+// in the library playlist card. Long
 // names must scroll; fitting names must stay perfectly still.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

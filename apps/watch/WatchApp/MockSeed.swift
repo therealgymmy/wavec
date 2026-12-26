@@ -47,9 +47,8 @@ enum MockSeed {
               publishedAt: nil)
     }
 
-    /// 58-track / 386 MB library for the Settings download matrix
-    /// (synthetic fixture). Sizes sum
-    /// to exactly 386,000,000 bytes.
+    /// Synthetic library for the Settings download matrix.
+    /// Track sizes sum to exactly 386,000,000 bytes.
     static let settingsTracks: [Track] = (0..<58).map { i in
         let base = tracks[i % tracks.count]
         return Track(

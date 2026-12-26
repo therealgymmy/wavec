@@ -1,7 +1,6 @@
 /**
  * Marquee plan for one-line titles (playlist names, Dec 19 2026:
- * "A Very Long Playlist Title Indeed" truncated to "A Dance of Poem an..."
- * in the library card). Pure decision code so the overflow rule is
+ * a long playlist name truncated in the library card). Pure decision code so the overflow rule is
  * regression-tested; the component only measures and animates.
  *
  * A title scrolls ONLY when its intrinsic width exceeds the

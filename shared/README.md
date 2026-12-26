@@ -6,4 +6,6 @@ household roles + scope derivation, backend-URL/short-handle
 validation, signed-media URL mint/verify, podcast sync merge,
 waveform peaks (`waveform.ts`), remote-start decisions
 (`remoteStart.ts`), and the telemetry schema (`telemetry.ts`,
-opt-in; ingestion off by default on the backend).
+on by default, own-backend only;
+explicit-off toggle persists, `TELEMETRY_ENABLED="false"` refuses
+backend ingestion).

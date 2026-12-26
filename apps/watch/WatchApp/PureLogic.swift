@@ -879,4 +879,41 @@ enum NavigationLogic {
         guard let currentId else { return false }
         return currentId == tappedId && currentMode == tappedMode
     }
+
+    /// Build 14 (the owner Dec 26): a swipe-action row claims
+    /// its touch only once the finger has actually travelled
+    /// horizontally past this many points — well before the
+    /// root pager's 18pt drag threshold, so row swipes still
+    /// win over paging, but a plain tap (on the row, or on a
+    /// revealed Play/Download/Mark button at the screen edge)
+    /// is never claimed or suppressed at touch-down. Claiming
+    /// at touch-down (builds 11–13) let an edge-origin tap on
+    /// the revealed actions empty the swipe-action content
+    /// mid-tap, so the button never fired.
+    static let rowTouchClaimThreshold = 6.0
+
+    static func shouldClaimRowTouch(translationX: Double,
+                                    translationY: Double) -> Bool {
+        let horizontal = abs(translationX)
+        return horizontal > rowTouchClaimThreshold
+            && horizontal >= abs(translationY)
+    }
+
+    /// An explicit Play action (revealed swipe Play, Continue
+    /// Listening) on the already-loaded episode must resume it
+    /// when paused; a plain row tap stays navigate-only.
+    static func shouldResumeLoaded(forcePlay: Bool,
+                                   isPlaying: Bool) -> Bool {
+        forcePlay && !isPlaying
+    }
+}
+
+/// Telemetry preference (build 14, the owner Dec 26): ON by
+/// default — events go only to the household's own backend,
+/// never a third party. Only an explicitly stored off
+/// disables it, and that choice persists across updates.
+enum TelemetryLogic {
+    static func isEnabled(stored: Bool?) -> Bool {
+        stored ?? true
+    }
 }

@@ -37,10 +37,13 @@ struct PodcastsHomeView: View {
                 if let cont = podcasts.continueListening {
                     Section("Continue Listening") {
                         Button {
-                            // Episode tap (incl. Continue): start/
-                            // resume (or navigate only if loaded)
-                            // and page to podcast Now Playing.
-                            state.playEpisode(cont.episode, show: cont.show)
+                            // Continue Listening is an explicit
+                            // Play control: start/resume (incl.
+                            // resuming the loaded episode when
+                            // paused) and page to Now Playing.
+                            state.playEpisode(cont.episode,
+                                              show: cont.show,
+                                              forcePlay: true)
                         } label: {
                             HStack(spacing: 9) {
                                 ArtworkView(
@@ -165,10 +168,16 @@ struct PodcastsHomeView: View {
 }
 
 extension PodcastsHomeView {
-    /// Claims the touch for a swipe-action row at touch-down
-    /// (minimumDistance 0), before the root pager's 18pt drag
-    /// threshold, and holds ownership 0.4s past release so the
-    /// pager's onEnded cannot page from the same flick. Tap and
+    /// Claims the touch for a swipe-action row once the finger
+    /// has travelled horizontally past 6pt (build 14), still
+    /// before the root pager's 18pt drag threshold, and holds
+    /// ownership 0.4s past release so the pager's onEnded
+    /// cannot page from the same flick. A plain tap is never
+    /// claimed: builds 11–13 claimed at touch-down, so tapping
+    /// a revealed action at the screen edge read as an
+    /// edge-origin touch, emptied the swipe-action content
+    /// mid-tap, and the button never fired (the owner Dec 26:
+    /// slid-open episode, Play tap did nothing). Tap and
     /// vertical list scroll still work (simultaneous gesture).
     /// Build 12: origin is read in global screen coordinates;
     /// an edge-zone origin is yielded to the pager (row does
@@ -179,21 +188,25 @@ extension PodcastsHomeView {
     private var rowTouchGesture: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
-                if !rowTouchActive {
-                    rowTouchActive = true
-                    rowTouchGeneration += 1
-                    let edgeOrigin = NavigationLogic.isEdgeOrigin(
-                        startX: Double(value.startLocation.x),
-                        width: Double(WKInterfaceDevice.current()
-                            .screenBounds.width))
-                    if edgeOrigin {
-                        edgeTouchActive = true
-                    } else {
-                        rowOwnsTouch = true
-                    }
+                guard !rowTouchActive,
+                      NavigationLogic.shouldClaimRowTouch(
+                        translationX: Double(value.translation.width),
+                        translationY: Double(value.translation.height))
+                else { return }
+                rowTouchActive = true
+                rowTouchGeneration += 1
+                let edgeOrigin = NavigationLogic.isEdgeOrigin(
+                    startX: Double(value.startLocation.x),
+                    width: Double(WKInterfaceDevice.current()
+                        .screenBounds.width))
+                if edgeOrigin {
+                    edgeTouchActive = true
+                } else {
+                    rowOwnsTouch = true
                 }
             }
             .onEnded { _ in
+                guard rowTouchActive else { return }
                 rowTouchActive = false
                 let generation = rowTouchGeneration
                 DispatchQueue.main.asyncAfter(
@@ -231,15 +244,22 @@ extension PodcastsHomeView {
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.down.circle.fill")
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 44)
-                    .background(Color.blue,
-                                in: RoundedRectangle(cornerRadius: 10))
+                // Build 14 revealed order: Mark · Download ·
+                // Play (Play at the trailing edge).
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.white)
-                    .frame(width: 36, height: 44)
+                    .frame(width: 34, height: 44)
                     .background(Color.green,
+                                in: RoundedRectangle(cornerRadius: 10))
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 44)
+                    .background(Color.blue,
+                                in: RoundedRectangle(cornerRadius: 10))
+                Image(systemName: "play.fill")
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 44)
+                    .background(Color.pink,
                                 in: RoundedRectangle(cornerRadius: 10))
             })
         }
@@ -290,6 +310,19 @@ extension PodcastsHomeView {
             // Build 12: an edge-origin touch belongs to the
             // pager; suppress row actions for its duration.
             if !edgeTouchActive {
+                // Build 14: explicit Play in the revealed
+                // actions (declared first = trailing edge, so
+                // the row reads Mark · Download · Play).
+                // Tapping the row itself while actions are
+                // revealed only closes them in a SwiftUI List,
+                // which read as a dead play button.
+                Button {
+                    state.playEpisode(episode, show: show,
+                                      forcePlay: true)
+                } label: {
+                    Label("Play", systemImage: "play.fill")
+                }
+                .tint(.pink)
                 if downloaded {
                     Button(role: .destructive) {
                         downloads.deleteEpisode(
@@ -308,6 +341,7 @@ extension PodcastsHomeView {
                         Label("Download",
                               systemImage: "arrow.down.circle")
                     }
+                    .tint(.blue)
                 }
                 Button {
                     podcasts.markPlayed(episodeId: episode.id,
@@ -318,6 +352,7 @@ extension PodcastsHomeView {
                           systemImage: played
                             ? "circle" : "checkmark.circle")
                 }
+                .tint(.green)
             }
         }
         .simultaneousGesture(rowTouchGesture))
@@ -455,6 +490,17 @@ struct ShowDetailView: View {
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            // Build 14: explicit Play at the trailing edge
+            // (Mark · Download · Play), same as Recent rows —
+            // tapping the row while actions are revealed only
+            // closes them, it never plays.
+            Button {
+                state.playEpisode(episode, show: show,
+                                  forcePlay: true)
+            } label: {
+                Label("Play", systemImage: "play.fill")
+            }
+            .tint(.pink)
             if downloaded {
                 Button(role: .destructive) {
                     downloads.deleteEpisode(
@@ -470,6 +516,7 @@ struct ShowDetailView: View {
                 } label: {
                     Label("Download", systemImage: "arrow.down.circle")
                 }
+                .tint(.blue)
             }
             Button {
                 podcasts.markPlayed(
@@ -479,6 +526,7 @@ struct ShowDetailView: View {
                 Label(played ? "Mark unplayed" : "Mark played",
                       systemImage: played ? "circle" : "checkmark.circle")
             }
+            .tint(.green)
         }
     }
 }

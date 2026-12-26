@@ -520,6 +520,22 @@ check("diff track", same_item("t3", "music", "t4", "music"), False)
 check("same id diff mode", same_item("x", "music", "x", "podcast"), False)
 check("no current", same_item(None, "idle", "t3", "music"), False)
 
+# Build 14: row touch claim waits for horizontal travel >6pt
+# (tap on revealed Play/Download/Mark must fire); explicit
+# Play resumes a paused loaded episode.
+def should_claim_row_touch(tx, ty):
+    return abs(tx) > 6 and abs(tx) >= abs(ty)
+check("claim tap", should_claim_row_touch(0, 0), False)
+check("claim jitter", should_claim_row_touch(6, 0), False)
+check("claim vertical", should_claim_row_touch(8, 40), False)
+check("claim swipe left", should_claim_row_touch(-7, 0), True)
+check("claim swipe right", should_claim_row_touch(12, 5), True)
+def should_resume_loaded(force, playing):
+    return force and not playing
+check("resume force paused", should_resume_loaded(True, False), True)
+check("resume force playing", should_resume_loaded(True, True), False)
+check("resume tap paused", should_resume_loaded(False, False), False)
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILURES")

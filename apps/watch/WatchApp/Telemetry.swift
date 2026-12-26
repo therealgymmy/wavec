@@ -52,10 +52,16 @@ final class Telemetry {
 
     init(api: APIClient) { self.api = api }
 
-    /// Opt-in, OFF by default: no events recorded or uploaded until
-    /// the user enables it; uploads go only to the household backend.
+    /// ON by default (build 14): uploads go only to the
+    /// household's own backend, never a third party. Only an
+    /// explicitly stored off (Settings toggle) disables it;
+    /// absent preference = on, stored off persists.
     static var optedIn: Bool {
-        get { UserDefaults.standard.bool(forKey: "telemetryOptIn") }
+        get {
+            TelemetryLogic.isEnabled(
+                stored: UserDefaults.standard
+                    .object(forKey: "telemetryOptIn") as? Bool)
+        }
         set { UserDefaults.standard.set(newValue, forKey: "telemetryOptIn") }
     }
 

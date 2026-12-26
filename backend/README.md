@@ -15,7 +15,8 @@ Setup as a whole is run from the repo root by
   `bucket_name`, and `INSTANCE_NAME` (household display name shown
   at pairing) from the household parameters; after that the patched
   `wrangler.toml` is local-only and must not be committed.
-  `TELEMETRY_ENABLED` stays `"false"` unless the household opts in;
+  `TELEMETRY_ENABLED` defaults `"true"` (ingestion on the
+  household's own backend only; set `"false"` to refuse it);
   `CORS_ALLOWED_ORIGINS` empty = no browser CORS.
 - Deploy with `scripts/deploy-backend.sh --apply
   --i-own-this-backend` (repo root). It sets `MEDIA_SIGNING_SECRET`
@@ -66,7 +67,8 @@ Scoped revocable per-device tokens (hashes only at rest), one-time
 HMAC signed media URLs (12h, principal-bound, revocation-checked
 within ~60s), media signing restricted to manifest-published keys,
 exact-length capped uploads, streaming-capped JSON bodies, no CORS
-by default, setup page CSP, telemetry ingestion off unless enabled.
+by default, setup page CSP, telemetry ingestion on by default (own backend only,
+`TELEMETRY_ENABLED="false"` refuses it).
 Contract tests (32 steps, from the repo root):
 `node apps/phone/scripts/test-backend.mjs` against a local
-`wrangler dev` (set `TELEMETRY_ENABLED=true` for that run).
+`wrangler dev` (telemetry ingestion defaults on).

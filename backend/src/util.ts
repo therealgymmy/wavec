@@ -7,7 +7,7 @@ export interface Env {
   EXPO_PUSH_ACCESS_TOKEN?: string;
   /** Household display name shown at pairing (not a secret). */
   INSTANCE_NAME?: string;
-  /** Telemetry ingestion is OFF unless explicitly "true" (opt-in). */
+  /** Telemetry ingestion is ON unless explicitly "false" (own backend only). */
   TELEMETRY_ENABLED?: string;
   /** Comma-separated browser origins allowed via CORS; empty = none. */
   CORS_ALLOWED_ORIGINS?: string;

@@ -326,9 +326,21 @@ final class AppState: ObservableObject {
                     self.playPlaylist(MockSeed.playlists[0],
                                       startAt: MockSeed.tracks[4].id)
                 case "episode":
+                    // Revealed swipe Play on a not-loaded episode.
                     if let show = self.podcasts.shows.first {
                         self.playEpisode(MockSeed.episodes[0],
-                                         show: show)
+                                         show: show,
+                                         forcePlay: true)
+                    }
+                case "episode-play-loaded":
+                    // Revealed swipe Play on the loaded, paused
+                    // episode (pair with --mock-screen=
+                    // nowpodpaused): must resume, not just
+                    // navigate (build 14 regression proof).
+                    if let show = self.podcasts.shows.first {
+                        self.playEpisode(MockSeed.episodes[0],
+                                         show: show,
+                                         forcePlay: true)
                     }
                 case "same":
                     self.playPlaylist(MockSeed.playlists[0],
@@ -1050,15 +1062,40 @@ final class AppState: ObservableObject {
 
     // MARK: - Podcast playback
 
-    func playEpisode(_ episode: Episode, show: Show) {
+    /// `forcePlay` is for explicit Play controls (the revealed
+    /// swipe Play button, Continue Listening): on the loaded
+    /// episode it resumes when paused instead of only
+    /// navigating (build 14; the owner Dec 26: tapping Play on
+    /// a slid-open episode row did nothing). A plain row tap
+    /// keeps navigate-only for the loaded episode.
+    func playEpisode(_ episode: Episode, show: Show,
+                     forcePlay: Bool = false) {
         playGeneration += 1
         requestNowPlaying()
-        // Tapping the loaded episode (incl. Continue Listening):
-        // navigate only, position/play state untouched.
         if NavigationLogic.isSameLoadedItem(
             currentId: engine.current?.id,
             currentMode: engine.mode == .podcast ? "podcast" : "other",
             tappedId: episode.id, tappedMode: "podcast") {
+            if NavigationLogic.shouldResumeLoaded(
+                forcePlay: forcePlay, isPlaying: engine.isPlaying) {
+#if DEBUG
+                if MockSeed.isEnabled {
+                    // Mock engine has no real player item to
+                    // resume; re-seed as playing at position.
+                    engine.seedMock(
+                        entry: engine.current!,
+                        mode: .podcast,
+                        position: engine.position,
+                        duration: engine.duration,
+                        routeName: "AirPods Pro",
+                        isSpeakerRoute: false, isPlaying: true)
+                } else {
+                    engine.resume()
+                }
+#else
+                engine.resume()
+#endif
+            }
             playbackNotice = nil
             lastFailedPlayRequest = nil
             return

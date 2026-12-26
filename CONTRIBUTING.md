@@ -13,8 +13,9 @@ promise and must not become a core dependency.
   (`com.example.wavec`, `music.example.com`) and must fail closed in
   setup scripts. CI runs a secret scan; a hit blocks merge.
 - **No preset backend.** Nothing may default to, phone home to, or
-  require a project-operated server. Telemetry stays off/opt-in and
-  inside the owner's instance (see `SECURITY.md`).
+  require a project-operated server. Telemetry defaults on but stays
+  inside the owner's instance, with an explicit-off toggle that
+  persists (see `SECURITY.md`).
 - **No media, no ingestion shortcuts.** Don't add bundled copyrighted
   media or downloaders for sources users may not have rights to.
   User-supplied media only.

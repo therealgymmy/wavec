@@ -75,7 +75,7 @@ export default function BackendSettings({
   const [pairKind, setPairKind] = useState<PrincipalKind>('phone');
   const [profiles, setProfiles] = useState<HouseholdProfile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
-  const [telemetryOn, setTelemetryOn] = useState(false);
+  const [telemetryOn, setTelemetryOn] = useState(true); // default on; stored off loads over it
   useEffect(() => { void loadTelemetryOptIn().then(setTelemetryOn); }, [visible]);
   useEffect(() => {
     if (!visible || !config) return;
@@ -229,9 +229,10 @@ export default function BackendSettings({
 
                 <Text style={s.section}>Diagnostics telemetry</Text>
                 <Text style={s.muted}>
-                  Off by default. When on, coarse app-health events (no
-                  titles, URLs, or tokens) go only to your own backend,
-                  which must also have telemetry enabled.
+                  On by default. Coarse app-health events (no titles,
+                  URLs, tokens, or pairing codes) go only to your own
+                  backend — never to a third party. Turn it off here
+                  anytime; the choice sticks.
                 </Text>
                 <View style={s.row}>
                   <Pressable

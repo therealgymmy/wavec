@@ -28,7 +28,7 @@
         "ITSAppUsesNonExemptEncryption": false
       },
       "supportsTablet": false,
-      "buildNumber": "5",
+      "buildNumber": "6",
       "icon": {
         "light": "./assets/icon.png",
         "dark": "./assets/icon-dark.png",

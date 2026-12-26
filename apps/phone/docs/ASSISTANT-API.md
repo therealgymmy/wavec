@@ -71,6 +71,10 @@ principals paired before telemetry existed, so no re-pairing).
 
 ## Telemetry (Phase 1)
 
+Telemetry is on by default (phone/watch and backend ingestion)
+because events go only to the household's own backend, never a
+third party; an explicit in-app toggle-off persists, and
+`TELEMETRY_ENABLED="false"` on the Worker refuses ingestion.
 The app queues structured, allowlisted health events on device
 (bounded: 500 events / 256 KB, oldest debug dropped first) and
 batch-uploads them opportunistically (launch, foreground, interval,

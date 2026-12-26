@@ -60,8 +60,9 @@ creates a new app (re-pair required).
 
 - Device token lives in the Keychain (ThisDeviceOnly); backend host
   persists after pairing.
-- Telemetry is opt-in and off by default; when enabled it goes only
-  to the household backend (which must also enable ingestion).
+- Telemetry is on by default and goes only to the household's own
+  backend (never a third party); Settings → Diagnostics toggles it
+  off, and an explicit off persists across updates.
 - DEBUG builds include a `--mock` screenshot seed with synthetic
   titles; it never networks and is excluded from Release.
 - Tests: `Tests/` XCTest suites (Mac/Xcode); `Tools/test_pure_logic.py`

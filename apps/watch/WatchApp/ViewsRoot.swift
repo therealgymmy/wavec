@@ -37,9 +37,11 @@ struct RootView: View {
     @State private var suppressPager = false
     /// Build 11: true while a touch that started on a root row
     /// with swipe actions (Recent Episodes) is in flight, plus a
-    /// short tail after release. The row claims the touch at
-    /// minimumDistance 0, before the pager's 18pt threshold, so
-    /// revealing download/mark-played never slides the page.
+    /// short tail after release. Build 14: the row claims the
+    /// touch after 6pt of horizontal travel (still before the
+    /// pager's 18pt threshold, so revealing Play/Download/Mark
+    /// never slides the page, and taps on the revealed actions
+    /// are never claimed).
     @State private var rowOwnsTouch = false
     @State private var didInitialLanding = false
     @State private var showPageLabel = true
@@ -698,6 +700,7 @@ struct SettingsView: View {
     @EnvironmentObject private var podcasts: PodcastStore
     @EnvironmentObject private var artworkCache: ArtworkCacheStore
     @State private var autoCache = Prefs.autoCacheLibrary
+    @State private var telemetryOn = Telemetry.optedIn
     @State private var confirmUnpair = false
     @State private var confirmClearArtwork = false
     @State private var crownValue: Double = 0
@@ -713,7 +716,7 @@ struct SettingsView: View {
         ids += ["set-autocache", "set-refresh", "artwork-cache",
                 "set-clear-artwork"]
         if library.refreshError != nil { ids.append("set-error") }
-        ids += ["set-shows", "set-episode-cache"]
+        ids += ["set-shows", "set-episode-cache", "set-telemetry"]
         if state.config != nil { ids.append("set-pairing") }
         ids.append("set-unpair")
         return ids
@@ -801,6 +804,19 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     .id("set-episode-cache")
+                }
+                Section("Diagnostics") {
+                    // Default on (build 14): events go only to
+                    // the household's own backend. Explicit off
+                    // persists across updates.
+                    Toggle("Telemetry", isOn: $telemetryOn)
+                        .id("set-telemetry")
+                        .onChange(of: telemetryOn) { _, on in
+                            Telemetry.optedIn = on
+                        }
+                    Text("App-health events to your own backend only. No titles or tokens.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 Section("Pairing") {
                     if let config = state.config {
@@ -1087,21 +1103,19 @@ struct ArtworkView: View {
 }
 
 #if DEBUG
-/// Design-proof harness for the corner complication (build 5
-/// redesign after the owner: build 4 "looks ugly, face stretched").
+/// Design-proof harness for the corner complication.
 /// Fixed Ultra 3 portrait frame 205x251pt (screenshots
 /// 410x502px) — GeometryReader proposal stretched the build-4
-/// mock wide, so geometry is explicit here. Complication at
-/// Apple Timer/Weather proportions: glyph 15pt neutral white
-/// in the corner, thin pink arc r=44/4pt following the bezel
-/// corner radius, truncated label curved concentrically at
-/// r=36 inside the arc, pink reserved for progress fill.
-/// The shipped widget's arc/label are system-rendered from
-/// widgetLabel ProgressView, which cannot be previewed
-/// faithfully outside a real face; this harness mirrors that
-/// geometry/state colors for review, on-wrist is final proof.
-/// Screens: comp0 comp50 comp95 comppaused compidle complong
-/// comppodcast comptinted compaod comp50br (bottom-right).
+/// mock wide, so geometry is explicit here. Build 14 mirror:
+/// logo only (no title, no badge), purple progress arc
+/// following the bezel corner radius with a light border/
+/// outline around a thinner bar (3.4pt outlined track,
+/// 1.7pt purple fill centered in it). The shipped widget
+/// draws the same outlined arc as a ring around the logo;
+/// this harness shows it at face-corner scale for review —
+/// on-wrist is final proof.
+/// Screens: comp0 comp50 comp95 comppaused compidle
+/// compaod comp50br (bottom-right).
 struct ComplicationPreviewView: View {
     var screen: String
     private let faceW: CGFloat = 205
@@ -1115,27 +1129,14 @@ struct ComplicationPreviewView: View {
         default: return 0.5
         }
     }
-    private var glyph: String {
-        switch screen {
-        case "compidle": return "waveform"
-        case "comppaused": return "play.fill"
-        default: return "pause.fill"
-        }
-    }
-    private var title: String {
-        switch screen {
-        case "compidle": return "WAVEC"
-        case "complong":
-            return "Let Christmas Find You (Draconia Christmas Special)"
-        case "comppodcast": return "The Agents Are Coming"
-        default: return "\u{9752}\u{82b1}\u{74f7}\u{5916}\u{4f20}"
-        }
-    }
     private var arcColor: Color {
-        screen == "comptinted" ? .white : .pink
+        Color(red: 0.62, green: 0.36, blue: 1.0)
     }
     private var arcOpacity: Double {
-        if dimmed { return 0.5 }
+        if dimmed {
+            return screen == "comppaused" || screen == "compidle"
+                ? 0.45 : 0.7
+        }
         return screen == "comppaused" || screen == "compidle"
             ? 0.55 : 1
     }
@@ -1196,57 +1197,60 @@ struct ComplicationPreviewView: View {
         let fillStart = bottomRight ? 0.25 - 0.25 * fraction : 0.25
         let fillEnd = bottomRight ? 0.25 : 0.25 + 0.25 * fraction
         return ZStack {
+            // Outlined track (build 14): light border ring,
+            // thinner purple bar centered inside it.
             Circle()
                 .trim(from: trackStart, to: trackStart + 0.25)
-                .stroke(Color.white.opacity(dimmed ? 0.14 : 0.28),
-                        style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .stroke(Color.white.opacity(dimmed ? 0.10 : 0.16),
+                        style: StrokeStyle(lineWidth: 3.4,
+                                           lineCap: .round))
                 .frame(width: 88, height: 88)
                 .position(center)
             if fraction > 0 {
                 Circle()
                     .trim(from: fillStart, to: fillEnd)
+                    .stroke(Color.white.opacity(dimmed ? 0.22 : 0.38),
+                            style: StrokeStyle(lineWidth: 3.4,
+                                               lineCap: .round))
+                    .frame(width: 88, height: 88)
+                    .position(center)
+                Circle()
+                    .trim(from: fillStart, to: fillEnd)
                     .stroke(arcColor.opacity(arcOpacity),
-                            style: StrokeStyle(lineWidth: 4,
+                            style: StrokeStyle(lineWidth: 1.7,
                                                lineCap: .round))
                     .frame(width: 88, height: 88)
                     .position(center)
             }
-            curvedLabel(center: center)
-            Image(systemName: glyph)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white.opacity(dimmed ? 0.65 : 1))
+            logoMark
+                .opacity(dimmed ? 0.65 : 1)
                 .position(glyphCenter)
         }
     }
 
-    /// Label characters along r=36 arc, tops toward the corner
-    /// center, reading along the bezel toward the bottom edge
-    /// (mirrored bottom-right). Hard-truncated to 10 chars
-    /// by cornerLabel; angular step fits the quadrant.
-    private func curvedLabel(center: CGPoint) -> some View {
-        let label = QueueLogic.cornerLabel(title: title)
-        let chars = Array(label)
-        let step = min(14.0, 80.0 / Double(max(1, chars.count - 1)))
-        return ZStack {
-            ForEach(Array(chars.enumerated()), id: \.offset) { i, ch in
-                // Screen-polar angle: 90=bottom, 180=left, 0=right.
-                // First char at the side edge, last at the
-                // bottom edge (bottom-left) / first at bottom,
-                // last at side (bottom-right): both read
-                // naturally along the bezel, never reversed.
-                let mid = bottomRight ? 45.0 : 135.0
-                let angle = mid - (Double(i)
-                    - Double(chars.count - 1) / 2) * step
-                let rad = angle * Double.pi / 180
-                Text(String(ch))
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(
-                        .white.opacity(dimmed ? 0.45 : 0.85))
-                    .rotationEffect(.degrees(angle - 90))
-                    .position(x: center.x + 36 * cos(rad),
-                              y: center.y + 36 * sin(rad))
+    /// WaveC logo capsules (mirrors Widget/WaveCLogoMark,
+    /// which the app target cannot import).
+    private var logoMark: some View {
+        let fractions: [CGFloat] =
+            [0.42, 0.62, 0.82, 1.0, 0.82, 0.62, 0.42]
+        let colors: [Color] = [
+            Color(red: 1.0, green: 0.36, blue: 0.62),
+            Color(red: 1.0, green: 0.42, blue: 0.70),
+            Color(red: 1.0, green: 0.52, blue: 0.78),
+            Color(red: 1.0, green: 0.62, blue: 0.85),
+            Color(red: 0.78, green: 0.48, blue: 1.0),
+            Color(red: 0.62, green: 0.40, blue: 1.0),
+            Color(red: 0.52, green: 0.38, blue: 1.0),
+        ]
+        return HStack(spacing: 25 * 0.065) {
+            ForEach(0..<fractions.count, id: \.self) { i in
+                Capsule()
+                    .fill(colors[i])
+                    .frame(width: 25 * 0.09,
+                           height: 12.5 * fractions[i])
             }
         }
+        .frame(width: 25, height: 12.5)
     }
 }
 #endif

@@ -642,3 +642,17 @@ export class RollupAccumulator {
     };
   }
 }
+
+/**
+ * Telemetry preference resolution (build 14 phone / Dec 26 2026):
+ * ON by default — events go only to the instance owner's own
+ * backend, never to a project/third-party collector. Only an
+ * explicit stored "0" (user toggled it off) disables it; a
+ * missing/garbled marker means no choice was ever made, so the
+ * default applies. An explicit off persists across updates.
+ */
+export function resolveTelemetryEnabled(
+  markerText: string | null | undefined,
+): boolean {
+  return markerText?.trim() !== '0';
+}

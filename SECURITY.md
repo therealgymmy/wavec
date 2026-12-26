@@ -95,17 +95,21 @@ adults.
   changes), CSP on the setup page, no secrets in logs (push tokens
   and signed URLs never echoed).
 
-## Telemetry: off by default, opt-in only
+## Telemetry: on by default, own backend only
 
-No telemetry leaves the household instance by default, and there is
-no project-operated collector. Optional app-health telemetry, if
-the owner enables it, stays inside their own backend: allowlisted
-event ids/coarse state only (no search text, titles, tokens, signed
-URLs, precise location), re-sanitized server-side, bounded retention
-(30 days / row cap), readable only with assistant-state scope. Even
-so it reveals listening patterns to anyone holding the assistant
-token or the Cloudflare account — enable it knowingly, disable it
-freely; playback never depends on it.
+App-health telemetry is on by default in the phone/watch apps and
+backend ingestion, because it goes only to the household's own
+backend — there is no project-operated collector and nothing phones
+home to a third party. Events are bounded and allowlisted (coarse
+state/ids only; no search text, titles, tokens, pairing codes,
+signed URLs, or precise location), re-sanitized server-side, with
+bounded retention (30 days / row cap), readable only with
+assistant-state scope. Even so it reveals listening patterns to
+anyone holding the assistant token or the Cloudflare account. Turn
+it off anytime: phone Backend settings or watch Settings →
+Diagnostics toggle (an explicit off persists across updates), or
+set `TELEMETRY_ENABLED="false"` on the Worker to refuse ingestion
+entirely. Playback never depends on it.
 
 ## Honest limits
 

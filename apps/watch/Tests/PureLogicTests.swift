@@ -431,6 +431,22 @@ final class PureLogicTests: XCTestCase {
             playing, now: t0.addingTimeInterval(600)))
         XCTAssertFalse(ComplicationProgress.isStale(
             paused, now: t0.addingTimeInterval(6000)))
+        // Build 14 outlined-arc timeline: playing steps ~20s
+        // to the end; paused/idle is a single entry; very long
+        // items stay entry-bounded.
+        let dates = ComplicationProgress.timelineDates(
+            playing, now: t0)
+        XCTAssertEqual(dates.first, t0)
+        XCTAssertEqual(dates.last, t0.addingTimeInterval(90))
+        XCTAssertEqual(dates.count, 6) // 0,20,40,60,80,end
+        XCTAssertEqual(
+            ComplicationProgress.timelineDates(paused, now: t0),
+            [t0])
+        let long = snap(elapsed: 0, duration: 4 * 3600,
+                        playing: true)
+        XCTAssertLessThanOrEqual(
+            ComplicationProgress.timelineDates(long, now: t0).count,
+            362)
     }
 
     // Build 6 launch-crash hardening regression tests.
@@ -929,5 +945,48 @@ final class PureLogicTests: XCTestCase {
         XCTAssertFalse(NavigationLogic.isSameLoadedItem(
             currentId: nil, currentMode: "idle",
             tappedId: "t3", tappedMode: "music"))
+    }
+
+    // Build 14 (the owner Dec 26): slid-open episode row, Play
+    // tap did nothing. Row touch claim must wait for real
+    // horizontal travel so taps on revealed actions (incl. at
+    // the screen edge) fire, while still claiming before the
+    // pager's 18pt threshold; explicit Play resumes a paused
+    // loaded episode, plain row tap does not.
+    func testRowTouchClaimAndForcePlay() {
+        // Tap / jitter: never claimed.
+        XCTAssertFalse(NavigationLogic.shouldClaimRowTouch(
+            translationX: 0, translationY: 0))
+        XCTAssertFalse(NavigationLogic.shouldClaimRowTouch(
+            translationX: 6, translationY: 0))
+        XCTAssertFalse(NavigationLogic.shouldClaimRowTouch(
+            translationX: -4, translationY: 2))
+        // Vertical list scroll: never claimed.
+        XCTAssertFalse(NavigationLogic.shouldClaimRowTouch(
+            translationX: 8, translationY: 40))
+        // Horizontal swipe either direction claims, before the
+        // pager's 18pt drag threshold.
+        XCTAssertTrue(NavigationLogic.shouldClaimRowTouch(
+            translationX: -7, translationY: 0))
+        XCTAssertTrue(NavigationLogic.shouldClaimRowTouch(
+            translationX: 12, translationY: 5))
+        XCTAssertLessThan(
+            NavigationLogic.rowTouchClaimThreshold, 18)
+        // Explicit Play resumes only when paused; row tap
+        // (forcePlay false) never changes play state.
+        XCTAssertTrue(NavigationLogic.shouldResumeLoaded(
+            forcePlay: true, isPlaying: false))
+        XCTAssertFalse(NavigationLogic.shouldResumeLoaded(
+            forcePlay: true, isPlaying: true))
+        XCTAssertFalse(NavigationLogic.shouldResumeLoaded(
+            forcePlay: false, isPlaying: false))
+    }
+
+    // Build 14 telemetry: on by default (own backend only),
+    // explicit stored off persists.
+    func testTelemetryDefaultOn() {
+        XCTAssertTrue(TelemetryLogic.isEnabled(stored: nil))
+        XCTAssertTrue(TelemetryLogic.isEnabled(stored: true))
+        XCTAssertFalse(TelemetryLogic.isEnabled(stored: false))
     }
 }

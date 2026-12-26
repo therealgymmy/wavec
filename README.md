@@ -113,7 +113,8 @@ size. Nothing in this repo will enable a paid plan for you.
 
 No embedded secrets, per-device scoped/revocable tokens hashed at
 rest, one-time short-lived pairing codes, private media behind signed
-URLs, telemetry off/opt-in. No end-to-end encryption in v1: your
+URLs, telemetry on by default but only to your own backend
+(toggle off in-app anytime; see `SECURITY.md`). No end-to-end encryption in v1: your
 Cloudflare account (and Cloudflare) can read state and media — the
 same trust class as any self-hosted service on someone else's cloud.
 Read [`SECURITY.md`](SECURITY.md) before deploying; it's short and

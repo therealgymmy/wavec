@@ -8,6 +8,7 @@ import {
   latencyBucket,
   shouldReportLongTaskDrift,
   makeTelemetryBatch,
+  resolveTelemetryEnabled,
   sanitizeTelemetryEvent,
   telemetryBackoffMs,
   telemetryErrorProps,
@@ -152,21 +153,28 @@ type TelemetrySender = (batch: TelemetryBatch) => Promise<TelemetrySendResult>;
 
 let telemetrySender: TelemetrySender | null = null;
 
-/** Telemetry is OPT-IN and OFF by default (open-source release): no
- *  events are recorded or uploaded until the user turns it on in
- *  Backend settings, and uploads go only to the household's own
- *  backend (which also refuses unless TELEMETRY_ENABLED=true).
- *  The choice persists in a small marker file in Documents. */
-let telemetryOptedIn = false;
+/** Telemetry is ON by default (Dec 26 2026): events go only to
+ *  the household's own backend — never to a project/third-party
+ *  collector — and the backend also refuses unless
+ *  TELEMETRY_ENABLED=true (its deploy default). Only an explicit
+ *  toggle-off in Backend settings disables it; that choice
+ *  persists in a small marker file in Documents ("0" = off,
+ *  absent/"1" = on) and survives updates. Until the marker has
+ *  loaded, nothing is recorded, so a stored off is never
+ *  raced at startup. */
+let telemetryOptedIn = true;
 let telemetryOptInLoaded = false;
-export function telemetryEnabled(): boolean { return telemetryOptedIn; }
+export function telemetryEnabled(): boolean {
+  return telemetryOptInLoaded && telemetryOptedIn;
+}
 export async function loadTelemetryOptIn(): Promise<boolean> {
   if (telemetryOptInLoaded) return telemetryOptedIn;
-  telemetryOptInLoaded = true;
   try {
     const marker = new File(Paths.document, 'telemetry-opt-in.txt');
-    telemetryOptedIn = marker.exists && (await marker.text()).trim() === '1';
-  } catch { telemetryOptedIn = false; }
+    telemetryOptedIn = resolveTelemetryEnabled(
+      marker.exists ? await marker.text() : null);
+  } catch { telemetryOptedIn = true; }
+  telemetryOptInLoaded = true;
   return telemetryOptedIn;
 }
 export async function setTelemetryOptIn(enabled: boolean): Promise<void> {
@@ -305,7 +313,7 @@ export interface TrackOptions extends Omit<TelemetryEventInput, 'type'> {
 
 /** Record one structured telemetry event. Never throws, never blocks. */
 export function trackEvent(type: string, opts: TrackOptions = {}): void {
-  if (!telemetryOptedIn) return;
+  if (!telemetryEnabled()) return;
   try {
     const now = Date.now();
     if (opts.coalesceMs && opts.coalesceMs > 0) {
@@ -389,7 +397,7 @@ export function trackError(
 export async function flushTelemetry(
   reason: string = 'manual',
 ): Promise<void> {
-  if (!telemetryOptedIn) return;
+  if (!telemetryEnabled()) return;
   if (telemetryFlushInFlight || !telemetrySender) return;
   if (Date.now() < telemetryNextFlushAt && reason === 'interval') return;
   telemetryFlushInFlight = true;
@@ -559,18 +567,23 @@ export function flushTelemetryRollups(): void {
  * runs first owns the session, the other is a no-op.
  */
 export function initTelemetry(launchKind: 'app' | 'headless' = 'app'): void {
-  void loadTelemetryOptIn();
   if (telemetryInitialized) return;
   telemetryInitialized = true;
   try {
-    trackEvent('session.start', {
-      outcome: 'observed',
-      props: sessionProps(launchKind),
-    });
     installUnhandledHandlers();
     startPerfMonitor();
-    void loadTelemetryQueue().then(() => flushTelemetry('launch'));
     setInterval(() => void flushTelemetry('interval'), 300_000);
+    // Load the stored preference first: default-on must never
+    // record ahead of a stored explicit off.
+    void (async () => {
+      await loadTelemetryOptIn();
+      trackEvent('session.start', {
+        outcome: 'observed',
+        props: sessionProps(launchKind),
+      });
+      await loadTelemetryQueue();
+      await flushTelemetry('launch');
+    })();
   } catch {
     // Never block startup.
   }

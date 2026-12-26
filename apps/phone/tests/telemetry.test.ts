@@ -9,6 +9,7 @@ import {
   latencyBucket,
   shouldReportLongTaskDrift,
   makeTelemetryBatch,
+  resolveTelemetryEnabled,
   sanitizeTelemetryEvent,
   sanitizeTelemetryProps,
   scrubTelemetryString,
@@ -494,4 +495,15 @@ test('rollup: suspension gap capped, never counts as playing time', async () => 
   const r = acc.flush();
   assert.ok(r);
   assert.equal(r.props.playingSec, 120);
+});
+
+test('telemetry preference: on by default, explicit off persists', () => {
+  // No stored choice (new install / never toggled): on.
+  assert.equal(resolveTelemetryEnabled(null), true);
+  assert.equal(resolveTelemetryEnabled(undefined), true);
+  assert.equal(resolveTelemetryEnabled(''), true);
+  // Explicit on stays on; explicit off is the only off.
+  assert.equal(resolveTelemetryEnabled('1'), true);
+  assert.equal(resolveTelemetryEnabled('0'), false);
+  assert.equal(resolveTelemetryEnabled(' 0\n'), false);
 });

@@ -1179,7 +1179,7 @@ export class SoundAccount {
         return json({
           ok: true, service: 'wavec', version: 2,
           instanceName: this.env.INSTANCE_NAME?.slice(0, 80) || 'WaveC',
-          telemetryEnabled: this.env.TELEMETRY_ENABLED === 'true',
+          telemetryEnabled: this.env.TELEMETRY_ENABLED !== 'false',
           claimed: this.meta('claimed') === '1',
           bootstrapConfigured: (this.env.OWNER_BOOTSTRAP_SECRET?.length ?? 0) >= 32,
           mediaSigningConfigured: !!this.env.MEDIA_SIGNING_SECRET,
@@ -2368,10 +2368,11 @@ export class SoundAccount {
   }
 
   private async telemetryBatchPost(request: Request): Promise<Response> {
-    // Opt-in, off by default: ingestion refuses unless the household
-    // enabled TELEMETRY_ENABLED on their own backend AND the client
-    // opted in. No phone-home to any project server exists.
-    if (this.env.TELEMETRY_ENABLED !== 'true') {
+    // On by default (Dec 26 2026): ingestion runs on the
+    // household's own backend unless TELEMETRY_ENABLED="false"
+    // was set explicitly; clients likewise default on with an
+    // explicit-off toggle. No phone-home to any project server.
+    if (this.env.TELEMETRY_ENABLED === 'false') {
       return json({ error: 'telemetry-disabled' }, 403);
     }
     // telemetry:write is derived from device:write for phone/watch/web/tv

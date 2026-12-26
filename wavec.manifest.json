@@ -372,7 +372,7 @@
     "refusesPresetBackend": true,
     "scriptsDryRunByDefault": true,
     "spending": "never enable paid plans; free tier only",
-    "telemetry": "off by default, opt-in, stays in owner instance",
+    "telemetry": "on by default, stays in owner instance only, explicit-off toggle persists",
     "checkModeAuth": "unknown - check modes make no network calls and never claim verified auth/ownership",
     "localOnlyPatchedFiles": "backend/wrangler.toml + apps/watch/project.yml after configure --apply; never commit patched copies"
   },

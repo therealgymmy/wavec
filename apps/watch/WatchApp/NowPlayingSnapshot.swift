@@ -114,6 +114,27 @@ enum ComplicationProgress {
         return now.addingTimeInterval(remaining / max(s.rate, 0.1))
     }
 
+    /// Build 14: the corner arc is drawn by the widget itself
+    /// (outlined, thinner — the owner Dec 26), so the system
+    /// no longer animates it from a timer interval. While
+    /// playing, precompute timeline entries every ~20s until
+    /// the item ends (step grows for very long items so the
+    /// entry count stays bounded); paused/idle needs one.
+    static func timelineDates(_ s: NowPlayingSnapshot,
+                              now: Date) -> [Date] {
+        guard let end = endDate(s, now: now) else { return [now] }
+        let remaining = end.timeIntervalSince(now)
+        let step = max(20.0, remaining / 360.0)
+        var dates = [now]
+        var t = now.addingTimeInterval(step)
+        while t < end {
+            dates.append(t)
+            t = t.addingTimeInterval(step)
+        }
+        dates.append(end)
+        return dates
+    }
+
     /// Playing snapshot whose end passed long ago with no app
     /// update (app killed mid-track): render idle, not a stuck
     /// full arc claiming playback.

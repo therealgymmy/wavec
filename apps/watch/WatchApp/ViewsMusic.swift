@@ -406,9 +406,9 @@ struct NowPlayingView: View {
         }
     }
 
-    /// Transient crown-volume HUD: speaker glyph + bar + app-gain
-    /// percent, centered over the artwork/transport boundary so
-    /// the one-page layout never shifts. Muted at zero.
+    /// Transient crown-volume HUD (build 15 discrete
+    /// levels): speaker glyph + 10 segmented pills (filled =
+    /// level) + "7/10", system cap hint below.
     private var volumeHUD: some View {
         VStack(spacing: 5) {
             HStack(spacing: 8) {
@@ -416,26 +416,12 @@ struct NowPlayingView: View {
                     appGain: engine.appVolumeGain))
                     .font(.system(size: 15, weight: .semibold))
                     .frame(width: 22)
-                // Horizontal bar, fill left -> right as volume
-                // rises (the owner Dec 25 15:30 PT correction).
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.25))
-                        Capsule().fill(Color.pink)
-                            .frame(width: max(
-                                engine.appVolumeGain <= 0.001 ? 0 : 6,
-                                geo.size.width
-                                    * VolumeLogic
-                                        .horizontalFillFraction(
-                                            appGain: engine
-                                                .appVolumeGain)))
-                    }
-                }
-                .frame(width: 72, height: 10)
-                Text("\(VolumeLogic.percent(engine.appVolumeGain))%")
+                VolumePills(level: engine.volumeLevel,
+                            pillWidth: 9, pillHeight: 12)
+                Text("\(engine.volumeLevel)/10")
                     .font(.footnote.bold().monospacedDigit())
                     .lineLimit(1)
-                    .frame(width: 42, alignment: .trailing)
+                    .frame(width: 36, alignment: .trailing)
             }
             if VolumeLogic.isSystemCapped(
                 appGain: engine.appVolumeGain,
@@ -458,7 +444,7 @@ struct NowPlayingView: View {
                     in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "WaveC volume \(VolumeLogic.percent(engine.appVolumeGain)) percent, system volume \(VolumeLogic.percent(engine.systemOutputVolume)) percent")
+            "WaveC volume level \(engine.volumeLevel) of 10, system volume \(VolumeLogic.percent(engine.systemOutputVolume)) percent")
     }
 
     private var emptyView: some View {
@@ -725,24 +711,21 @@ struct NowPlayingView: View {
     /// bar, steppers, crown, route + system/effective levels.
     private var volumeButton: some View {
         secondaryButton(
-            volumeSymbol, active: engine.appVolumeGain <= 0.001,
+            volumeSymbol, active: false,
             label: "Volume") {
             showVolumeSheet = true
         }
         .accessibilityLabel(
-            "Volume \(VolumeLogic.percent(engine.appVolumeGain)) percent. "
+            "Volume level \(engine.volumeLevel) of 10. "
             + "Rotate Digital Crown or tap for volume controls. "
             + "Audio route \(engine.routeName.isEmpty ? "Apple Watch Speaker" : engine.routeName)")
         .accessibilityAdjustableAction { direction in
-            engine.adjustAppVolumeGain(
-                by: direction == .increment ? 0.1 : -0.1)
+            engine.adjustVolumeLevel(
+                by: direction == .increment ? 1 : -1)
         }
     }
 
     private var volumeSymbol: String {
-        if engine.appVolumeGain <= 0.001 {
-            return "speaker.slash.fill"
-        }
         if !engine.isSpeakerRoute {
             return engine.routeName
                 .localizedCaseInsensitiveContains("airpods")
@@ -813,17 +796,17 @@ struct VolumeSheetView: View {
                     appGain: engine.appVolumeGain))
                     .font(.system(size: 20, weight: .semibold))
                     .frame(width: 28)
-                Text("\(VolumeLogic.percent(engine.appVolumeGain))%")
+                Text("\(engine.volumeLevel)/10")
                     .font(.system(size: 32, weight: .bold,
                                   design: .rounded).monospacedDigit())
             }
             volumeBar
             HStack(spacing: 18) {
                 stepper("minus", label: "Volume down") {
-                    engine.adjustAppVolumeGain(by: -0.1)
+                    engine.adjustVolumeLevel(by: -1)
                 }
                 stepper("plus", label: "Volume up") {
-                    engine.adjustAppVolumeGain(by: 0.1)
+                    engine.adjustVolumeLevel(by: 1)
                 }
             }
             VStack(spacing: 2) {
@@ -880,33 +863,18 @@ struct VolumeSheetView: View {
     }
 
     private var volumeBar: some View {
-        // Horizontal bar matching the HUD: fill left -> right,
-        // drag right = louder (the owner Dec 25 15:30 PT).
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.22))
-                Capsule().fill(Color.pink)
-                    .frame(width: max(
-                        12, geo.size.width
-                            * VolumeLogic.horizontalFillFraction(
-                                appGain: engine.appVolumeGain)))
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                engine.setAppVolumeGain(
-                    VolumeLogic.gain(
-                        forHorizontalDragX: value.location.x,
-                        width: geo.size.width))
-            })
+        // 10 segmented pills, filled = level; tap a pill to
+        // set that level directly.
+        VolumePills(level: engine.volumeLevel,
+                    pillWidth: 13, pillHeight: 26) { level in
+            engine.setVolumeLevel(level)
         }
-        .frame(height: 26)
         .accessibilityLabel("Volume")
         .accessibilityValue(
-            "\(VolumeLogic.percent(engine.appVolumeGain)) percent")
+            "Level \(engine.volumeLevel) of 10")
         .accessibilityAdjustableAction { direction in
-            engine.adjustAppVolumeGain(
-                by: direction == .increment ? 0.1 : -0.1)
+            engine.adjustVolumeLevel(
+                by: direction == .increment ? 1 : -1)
         }
     }
 
@@ -920,5 +888,30 @@ struct VolumeSheetView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+/// Build 15 segmented volume pills: 10 pills in a row,
+/// filled (pink) up to the current level, dim beyond.
+/// Optional tap-to-set per pill (volume sheet).
+struct VolumePills: View {
+    let level: Int
+    var pillWidth: CGFloat = 10
+    var pillHeight: CGFloat = 14
+    var onTap: ((Int) -> Void)?
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(VolumeLogic.minLevel...VolumeLogic.maxLevel,
+                    id: \.self) { pill in
+                Capsule()
+                    .fill(pill <= level
+                          ? Color.pink
+                          : Color.white.opacity(0.22))
+                    .frame(width: pillWidth, height: pillHeight)
+                    .contentShape(Rectangle().inset(by: -4))
+                    .onTapGesture { onTap?(pill) }
+            }
+        }
     }
 }

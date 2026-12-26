@@ -676,11 +676,99 @@ enum VolumeLogic {
         clamp(appGain) >= 0.999 && clamp(systemVolume) < 0.99
     }
 
+    // Build 15 discrete levels (the owner Dec 26 08:08 PT:
+    // volume is levels 1-10, 10 segmented pills, filled =
+    // current level; Crown needs substantial rotation per
+    // level so an accidental bump never changes volume).
+    // Gain maps perceptually: gain = (level/10)^1.5, so
+    // level 1 = 0.032 (quietest audible, NOT mute — the old
+    // continuous 0/mute is gone; pause is the silence path),
+    // level 5 = 0.354, level 7 = 0.586, level 10 = 1.0.
+    static let minLevel = 1
+    static let maxLevel = 10
+    /// ~30 detents per level keeps the ~300-detent
+    /// full-sweep feel across 10 levels.
+    static let detentsPerLevel = 30.0
+    /// Incidental rotation decays with a 3s half-life:
+    /// a bump of a few detents is forgotten in seconds and
+    /// repeated bumps minutes apart never add up to a level.
+    /// Deliberate sustained rotation (30 detents within a
+    /// few seconds) still steps exactly one level.
+    static let accumulatorHalfLifeSeconds = 3.0
+
+    static func clampLevel(_ level: Int) -> Int {
+        min(max(level, minLevel), maxLevel)
+    }
+
+    static func gain(forLevel level: Int) -> Double {
+        pow(Double(clampLevel(level)) / Double(maxLevel),
+            crownExponent)
+    }
+
+    /// Nearest level for a (possibly legacy continuous)
+    /// stored gain; 0/mute snaps to level 1.
+    static func level(forGain gain: Double) -> Int {
+        let pos = crownPosition(forGain: gain)
+        return clampLevel(Int((pos * Double(maxLevel)).rounded()))
+    }
+
     static func symbolName(appGain: Double) -> String {
         let gain = clamp(appGain)
-        if gain <= 0.001 { return "speaker.slash.fill" }
-        if gain < 0.5 { return "speaker.wave.1.fill" }
+        if level(forGain: gain) <= 3 {
+            return "speaker.wave.1.fill"
+        }
         return "speaker.wave.2.fill"
+    }
+}
+
+/// Crown detent accumulator for discrete volume levels.
+/// Signed pending detents decay over time (half-life
+/// VolumeLogic.accumulatorHalfLifeSeconds) so incidental
+/// bumps accumulate to nothing; crossing +/-30 pending
+/// detents emits one level step and keeps the remainder.
+/// Per-event input is capped (build 12 no-momentum rule):
+/// at most 6 detents and at most the 3.5s-full-sweep rate,
+/// excess discarded, never banked.
+struct CrownLevelAccumulator {
+    private(set) var pendingDetents: Double = 0
+    private var lastEventAt: Double?
+
+    mutating func reset() {
+        pendingDetents = 0
+        lastEventAt = nil
+    }
+
+    /// Feed one Crown event's signed detent delta at time
+    /// `now` (seconds, monotonic). Returns level steps to
+    /// apply (usually 0, at most +/-1 per event).
+    mutating func add(detents: Double, now: Double) -> Int {
+        guard detents.isFinite, now.isFinite else { return 0 }
+        let dt = lastEventAt.map { max(now - $0, 0) } ?? 0
+        lastEventAt = now
+        if dt > 0 {
+            pendingDetents *= pow(
+                0.5, dt / VolumeLogic.accumulatorHalfLifeSeconds)
+        }
+        // Input cap: slow deliberate detents pass exact;
+        // accelerated fast-spin deltas are clamped and the
+        // excess discarded (no momentum after stopping).
+        let rateAllowance = max(
+            1.0,
+            VolumeLogic.maxCrownPositionRatePerSecond
+                / VolumeLogic.crownStep * min(dt, 0.25))
+        let allowance = min(
+            VolumeLogic.maxCrownDetentsPerInputEvent,
+            rateAllowance)
+        pendingDetents += min(max(detents, -allowance), allowance)
+        if pendingDetents >= VolumeLogic.detentsPerLevel {
+            pendingDetents -= VolumeLogic.detentsPerLevel
+            return 1
+        }
+        if pendingDetents <= -VolumeLogic.detentsPerLevel {
+            pendingDetents += VolumeLogic.detentsPerLevel
+            return -1
+        }
+        return 0
     }
 }
 

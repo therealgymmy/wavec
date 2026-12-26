@@ -50,8 +50,17 @@ final class AudioEngine: NSObject, ObservableObject {
     /// system-volume setter (outputVolume is read-only,
     /// MPVolumeView unavailable), so gain is capped by the
     /// system/route level. Crown on Now Playing adjusts this.
+    /// Build 15: discrete levels 1-10. A legacy continuous
+    /// stored gain snaps to the nearest level at launch so
+    /// the pill UI is always exact.
     @Published private(set) var appVolumeGain: Double =
-        Prefs.appVolumeGain
+        VolumeLogic.gain(
+            forLevel: VolumeLogic.level(
+                forGain: Prefs.appVolumeGain))
+
+    var volumeLevel: Int {
+        VolumeLogic.level(forGain: appVolumeGain)
+    }
     /// Read-only system/route output volume, observed so the
     /// volume sheet/HUD can show an honest effective level and
     /// stay truthful across speaker <-> AirPods route changes.
@@ -180,51 +189,55 @@ final class AudioEngine: NSObject, ObservableObject {
         }
     }
 
-    /// Crown / stepper / slider entry point. Applies immediately
-    /// mid-playback (no restart, no pause), persists across
-    /// launches and tracks. Zero is mute (speaker.slash HUD).
-    func setAppVolumeGain(_ value: Double) {
-        // Direct set (stepper/drag/accessibility) applies
-        // instantly. Stamp the crown-input clock so a Crown
-        // event right after cannot spend idle-time allowance.
+    /// Level entry point (sheet pills/steppers/accessibility).
+    /// Applies immediately mid-playback, persists. Level 1 is
+    /// the floor (quietest audible, not mute).
+    func setVolumeLevel(_ level: Int) {
+        crownAccumulator.reset()
         lastCrownInputAt = ProcessInfo.processInfo.systemUptime
-        let clamped = VolumeLogic.clamp(value)
-        appVolumeGain = clamped
-        player.volume = Float(clamped)
-        Prefs.appVolumeGain = clamped
+        let gain = VolumeLogic.gain(forLevel: level)
+        appVolumeGain = gain
+        player.volume = Float(gain)
+        Prefs.appVolumeGain = gain
     }
 
-    /// Build 12 Crown input: clamp at input, no queued
-    /// target / catch-up / inertia (build 11's tick kept
-    /// moving gain after a fast spin stopped — momentum
-    /// the owner asked to remove). Each Crown event applies at
-    /// most the rate/per-event allowance for the time since
-    /// the previous Crown event; excess accelerated delta
-    /// is discarded, not banked. When rotation stops, no
-    /// further events arrive and gain stops immediately.
+    func adjustVolumeLevel(by steps: Int) {
+        setVolumeLevel(volumeLevel + steps)
+    }
+
+    /// Crown input (build 15 discrete levels): the binding
+    /// still steps in 1/300 position detents, but detents
+    /// only accumulate (with decay) toward the next level —
+    /// ~30 detents per level, incidental bumps decay to
+    /// nothing, fast-spin excess is discarded at input
+    /// (build 12 no-momentum rule). Gain changes only in
+    /// whole levels, one at a time.
     private var lastCrownInputAt: TimeInterval?
+    private var crownAccumulator = CrownLevelAccumulator()
+    /// Last binding position seen, to derive signed detents.
+    private var lastCrownBindingPosition: Double?
 
     func applyCrownVolumeInput(requestedGain: Double) {
         let now = ProcessInfo.processInfo.systemUptime
-        // First event ever: treat as one slow detent's worth
-        // of elapsed time so it applies exactly, no jump.
-        let dt = lastCrownInputAt.map { now - $0 } ?? 0.1
         lastCrownInputAt = now
-        let curPos = VolumeLogic.crownPosition(
-            forGain: appVolumeGain)
         let reqPos = VolumeLogic.crownPosition(
             forGain: requestedGain)
-        let nextPos = VolumeLogic.crownInputClampedPosition(
-            current: curPos, requested: reqPos, dt: dt)
-        let nextGain = VolumeLogic.gain(
-            forCrownPosition: nextPos)
-        appVolumeGain = nextGain
-        player.volume = Float(nextGain)
-        Prefs.appVolumeGain = nextGain
-    }
-
-    func adjustAppVolumeGain(by step: Double) {
-        setAppVolumeGain(VolumeLogic.stepped(appVolumeGain, by: step))
+        let basePos = lastCrownBindingPosition
+            ?? VolumeLogic.crownPosition(forGain: appVolumeGain)
+        lastCrownBindingPosition = reqPos
+        let detents = (reqPos - basePos) / VolumeLogic.crownStep
+        let steps = crownAccumulator.add(detents: detents, now: now)
+        guard steps != 0 else { return }
+        let next = VolumeLogic.clampLevel(volumeLevel + steps)
+        guard next != volumeLevel else { return }
+        let gain = VolumeLogic.gain(forLevel: next)
+        appVolumeGain = gain
+        player.volume = Float(gain)
+        Prefs.appVolumeGain = gain
+        // Re-anchor the binding at the new level so further
+        // rotation measures detents from here.
+        lastCrownBindingPosition = VolumeLogic.crownPosition(
+            forGain: gain)
     }
 
     // Speaker is first-class (the owner uses it ~half the time), but

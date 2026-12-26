@@ -599,8 +599,9 @@ final class PureLogicTests: XCTestCase {
         XCTAssertEqual(VolumeLogic.stepped(0.95, by: 0.1), 1)
         XCTAssertEqual(VolumeLogic.stepped(0.05, by: -0.1), 0)
         XCTAssertEqual(VolumeLogic.stepped(0.65, by: 0.1), 0.75)
+        // Build 15: no mute level; level 1 is quietest.
         XCTAssertEqual(VolumeLogic.symbolName(appGain: 0),
-                       "speaker.slash.fill")
+                       "speaker.wave.1.fill")
         XCTAssertEqual(VolumeLogic.symbolName(appGain: 0.3),
                        "speaker.wave.1.fill")
         XCTAssertEqual(VolumeLogic.symbolName(appGain: 0.8),
@@ -756,6 +757,75 @@ final class PureLogicTests: XCTestCase {
         XCTAssertLessThan(
             VolumeLogic.crownInputClampedPosition(
                 current: 0.8, requested: 0, dt: dt), 0.8)
+    }
+
+    // Build 15 discrete levels 1-10 (the owner Dec 26
+    // 08:08 PT): segmented pills, ~30 detents/level,
+    // accidental bumps must not change level.
+    func testDiscreteVolumeLevels() {
+        XCTAssertEqual(VolumeLogic.clampLevel(0), 1)
+        XCTAssertEqual(VolumeLogic.clampLevel(11), 10)
+        // Perceptual gain map; level 1 audible, not mute.
+        XCTAssertEqual(VolumeLogic.gain(forLevel: 1),
+                       0.0316, accuracy: 0.001)
+        XCTAssertGreaterThan(VolumeLogic.gain(forLevel: 1), 0)
+        XCTAssertEqual(VolumeLogic.gain(forLevel: 5),
+                       0.354, accuracy: 0.001)
+        XCTAssertEqual(VolumeLogic.gain(forLevel: 7),
+                       0.586, accuracy: 0.001)
+        XCTAssertEqual(VolumeLogic.gain(forLevel: 10), 1)
+        var prev = -1.0
+        for level in 1...10 {
+            let g = VolumeLogic.gain(forLevel: level)
+            XCTAssertGreaterThan(g, prev)
+            prev = g
+            XCTAssertEqual(VolumeLogic.level(forGain: g), level)
+        }
+        // Legacy continuous gains snap to nearest level.
+        XCTAssertEqual(VolumeLogic.level(forGain: 0), 1)
+        XCTAssertEqual(VolumeLogic.level(forGain: 0.65), 8)
+        XCTAssertEqual(VolumeLogic.level(forGain: 1), 10)
+        XCTAssertEqual(VolumeLogic.detentsPerLevel, 30)
+    }
+
+    func testCrownAccidentalBumpNeverChangesLevel() {
+        // A few detents either way: no level step.
+        var acc = CrownLevelAccumulator()
+        XCTAssertEqual(acc.add(detents: 3, now: 0), 0)
+        XCTAssertEqual(acc.add(detents: -2, now: 0.2), 0)
+        XCTAssertEqual(acc.add(detents: 4, now: 0.4), 0)
+        // Repeated bumps minutes apart decay to nothing:
+        // 20 bumps of 5 detents, 60s apart, never a level.
+        var bumps = CrownLevelAccumulator()
+        for i in 0..<20 {
+            XCTAssertEqual(
+                bumps.add(detents: 5, now: Double(i) * 60), 0)
+        }
+        // Sustained deliberate rotation: 30 detents over
+        // ~1s (1 detent/event at 30Hz... capped per event,
+        // use 2 detents/event) steps exactly one level.
+        var deliberate = CrownLevelAccumulator()
+        var steps = 0
+        for i in 0..<20 {
+            steps += deliberate.add(
+                detents: 2, now: Double(i) / 20)
+        }
+        XCTAssertEqual(steps, 1)
+        // And sustained downward rotation steps down once.
+        var down = CrownLevelAccumulator()
+        var downSteps = 0
+        for i in 0..<20 {
+            downSteps += down.add(
+                detents: -2, now: Double(i) / 20)
+        }
+        XCTAssertEqual(downSteps, -1)
+        // Fast spin: huge accelerated deltas are capped at
+        // input; one event can never jump multiple levels.
+        var spin = CrownLevelAccumulator()
+        XCTAssertEqual(spin.add(detents: 500, now: 0), 0)
+        XCTAssertLessThanOrEqual(
+            spin.pendingDetents,
+            VolumeLogic.maxCrownDetentsPerInputEvent)
     }
 
     func testSystemCappedHint() {

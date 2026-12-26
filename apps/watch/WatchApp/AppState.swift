@@ -302,10 +302,15 @@ final class AppState: ObservableObject {
             || MockSeed.screen == "nowvolumelow"
             || MockSeed.screen == "nowvolumehigh" {
             engine.seedMockVolume(
-                appGain: MockSeed.screen == "nowmuted" ? 0
-                    : MockSeed.screen == "nowvolumecap" ? 1
-                    : MockSeed.screen == "nowvolumelow" ? 0.2
-                    : MockSeed.screen == "nowvolumehigh" ? 0.9 : 0.65,
+                // Build 15 exact discrete levels: low=1,
+                // mid=7, high/cap=10 (nowmuted legacy = 1).
+                appGain: MockSeed.screen == "nowmuted"
+                        || MockSeed.screen == "nowvolumelow"
+                    ? VolumeLogic.gain(forLevel: 1)
+                    : MockSeed.screen == "nowvolumecap"
+                        || MockSeed.screen == "nowvolumehigh"
+                    ? VolumeLogic.gain(forLevel: 10)
+                    : VolumeLogic.gain(forLevel: 7),
                 systemVolume: MockSeed.screen == "nowvolumecap"
                     ? 0.4 : 0.8)
         }

@@ -13,6 +13,10 @@ own speaker, and only ever sees the library the admin allows for that
 child's profile. Lost watch? Revoke that one device from the admin
 phone. Done.
 
+Showcase page (screenshots, architecture, copy-paste agent prompt):
+[`docs/index.html`](docs/index.html) — published via GitHub Pages
+from the `docs/` folder once enabled.
+
 ## Point your agent here
 
 This repo is written for an AI agent to set up on a human's behalf.

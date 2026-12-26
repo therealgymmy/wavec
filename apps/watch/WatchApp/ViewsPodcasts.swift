@@ -249,10 +249,12 @@ extension PodcastsHomeView {
             }
     }
 
-#if DEBUG
+    // Not DEBUG-gated: the forced-reveal branch above compiles
+    // in Release too (forceSwipeReveal is just false there).
     @ViewBuilder
     private func swipeMockAction(_ symbol: String, label: String,
                                  color: Color) -> some View {
+#if DEBUG
         if MockSeed.screen == "podcasts-swipe-short" {
             VStack(spacing: 1) {
                 Image(systemName: symbol)
@@ -269,8 +271,14 @@ extension PodcastsHomeView {
                 .background(color,
                             in: RoundedRectangle(cornerRadius: 10))
         }
-    }
+#else
+        Image(systemName: symbol)
+            .foregroundStyle(.white)
+            .frame(width: 36, height: 44)
+            .background(color,
+                        in: RoundedRectangle(cornerRadius: 10))
 #endif
+    }
 
     private func recentRow(show: Show, episode: Episode) -> some View {
         let played = podcasts.isPlayed(episode.id)

@@ -28,9 +28,10 @@ the decisions in §1 first, then an agent executes §2–§4 in order.
       `AppState.swift`, and tests referencing the episode title) —
       swapping the screenshot alone does not remove them from the
       repo. Owner confirmed Dec 26, 2026: keep the seed podcast
-      as-is, fine to publish. Phone home shot is cropped above a system
-      dialog; a clean full phone screenshot would be better before
-      announcing.
+      as-is, fine to publish. Showcase revised Dec 26, 2026 per owner
+      review: shorter plain copy, phone + watch music/podcasts/now
+      playing screenshots (fresh simulator captures, demo data),
+      architecture diagram. Owner reviews preview before publish.
 - [x] **Showcase render check** (Dec 26, 2026): `docs/index.html`
       rendered headless at desktop (1280px) and mobile (390px),
       full page inspected. Fixed: page now always dark (light-mode
@@ -70,12 +71,12 @@ the decisions in §1 first, then an agent executes §2–§4 in order.
 
 ## 3. Repo metadata (suggested)
 
-- **Description**: "Family music server your agent sets up: self-hosted
-  backend (Cloudflare Worker + R2), admin phone, standalone kids'
-  Apple Watch. No preset backend."
+- **Description**: "Self-hosted music and podcasts: iPhone app,
+  standalone Apple Watch app, backend on your own Cloudflare
+  account. One admin provisions; devices pair to the backend."
 - **Topics**: `self-hosted`, `music-server`, `podcasts`, `watchos`,
   `ios`, `cloudflare-workers`, `family`, `ai-agent`, `expo`,
-  `swiftui`.
+  `swiftui`. (Drop `family` if preferred.)
 - **Homepage**: the GitHub Pages showcase URL once enabled.
 
 ## 4. Release notes draft — v1.0.0

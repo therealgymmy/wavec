@@ -4,31 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>WaveC — a family music server your agent sets up</title>
-<meta name="description" content="Self-hosted music and podcasts for one household. Admin phone provisions family devices, including a kid's standalone Apple Watch. Agent-first setup, no preset backend.">
+<title>WaveC — self-hosted music and podcasts</title>
+<meta name="description" content="WaveC is a self-hosted music and podcast system: an iPhone app, a standalone Apple Watch app, and a backend you deploy to your own Cloudflare account. One admin provisions; other devices pair to the backend.">
 <style>
-:root{color-scheme:dark;--bg:#14081f;--bg2:#2a0a3a;--card:rgba(255,255,255,.06);--line:rgba(255,255,255,.14);--text:#f5eef8;--muted:#c9b8d6;--accent:#ff4d6d;--accent2:#b26bff;--radius:20px}
-*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:linear-gradient(160deg,var(--bg2),var(--bg) 55%);color:var(--text);line-height:1.6}
-a{color:#ff8fa5}main{max-width:1060px;margin:0 auto;padding:0 20px 72px}
-header{padding:72px 0 8px;text-align:center}
+:root{color-scheme:dark;--bg:#14081f;--bg2:#2a0a3a;--card:rgba(255,255,255,.06);--line:rgba(255,255,255,.14);--text:#f5eef8;--muted:#c9b8d6;--accent:#ff4d6d}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:linear-gradient(160deg,var(--bg2),var(--bg) 55%);color:var(--text);line-height:1.55}
+a{color:#ff8fa5}main{max-width:1020px;margin:0 auto;padding:0 20px 64px}
+header{padding:56px 0 0;text-align:center}
 .eyebrow{letter-spacing:.22em;text-transform:uppercase;color:var(--muted);font-size:.8rem}
-h1{font-size:clamp(2.6rem,7vw,4.6rem);margin:.1em 0;line-height:1.05}
-.tagline{font-size:clamp(1.15rem,2.6vw,1.5rem);color:var(--muted);max-width:44rem;margin:0 auto}
-.hero{display:flex;gap:28px;justify-content:center;align-items:flex-end;flex-wrap:wrap;margin:44px 0 8px}
-figure{margin:0;text-align:center}figcaption{color:var(--muted);font-size:.9rem;margin-top:10px;max-width:300px}
-.phone img{width:min(300px,80vw);border-radius:36px;border:1px solid var(--line);box-shadow:0 24px 60px rgba(0,0,0,.5)}
-.watch img{width:min(220px,60vw);border-radius:44px;border:1px solid var(--line);box-shadow:0 24px 60px rgba(0,0,0,.5)}
-section{margin-top:64px}h2{font-size:1.9rem;margin-bottom:.4em}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px;backdrop-filter:blur(12px)}
-.card h3{margin-top:0}.card p{color:var(--muted);margin-bottom:0}
-.agent{background:linear-gradient(135deg,rgba(255,77,109,.16),rgba(178,107,255,.16));border:1px solid var(--line);border-radius:24px;padding:28px}
-.prompt{background:rgba(0,0,0,.45);border:1px solid var(--line);border-radius:14px;padding:16px 18px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.98rem;overflow-x:auto;white-space:pre-wrap}
-button{background:var(--accent);color:#fff;border:0;border-radius:999px;padding:10px 22px;font-size:1rem;cursor:pointer}
-ol li,ul li{margin:.45em 0}.muted{color:var(--muted)}
-.arch{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
-.shots{display:flex;gap:24px;flex-wrap:wrap;justify-content:center}
-footer{margin-top:72px;color:var(--muted);text-align:center;font-size:.92rem}
+h1{font-size:clamp(2.4rem,7vw,4rem);margin:.1em 0;line-height:1.05}
+.intro{font-size:1.12rem;color:var(--muted);max-width:42rem;margin:0 auto;text-align:left}
+section{margin-top:52px}h2{font-size:1.6rem;margin-bottom:.5em}
+.shots{display:flex;gap:20px;flex-wrap:wrap;justify-content:center}
+figure{margin:0;text-align:center}figcaption{color:var(--muted);font-size:.9rem;margin-top:8px}
+.phone img{width:min(240px,72vw);border-radius:30px;border:1px solid var(--line)}
+.watch img{width:min(190px,56vw);border-radius:38px;border:1px solid var(--line)}
+ul li,ol li{margin:.4em 0}
+.prompt{background:rgba(0,0,0,.45);border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.95rem;overflow-x:auto;white-space:pre-wrap}
+button{background:var(--accent);color:#fff;border:0;border-radius:999px;padding:9px 20px;font-size:1rem;cursor:pointer}
+.muted{color:var(--muted)}
+.diagram{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px}
+.diagram svg{width:100%;height:auto;display:block}
+footer{margin-top:60px;color:var(--muted);text-align:center;font-size:.92rem}
 </style>
 </head>
 <body>
@@ -36,93 +33,100 @@ footer{margin-top:72px;color:var(--muted);text-align:center;font-size:.92rem}
 <header>
 <p class="eyebrow">Open source · Apache-2.0 · Self-hosted</p>
 <h1>WaveC</h1>
-<p class="tagline"><strong>Dad sets up once. Kids' watches just work.</strong><br>
-A family music and podcast server for one household — your backend, your library, no preset server and no account with this project.</p>
 </header>
-
-<div class="hero">
-<figure class="phone"><img src="assets/phone-home.png" alt="WaveC phone app music home screen with the WaveC cat logo and a swipe-left-for-podcasts hint"><figcaption>The admin phone: music and podcasts, swipe worlds, liquid-glass UI.</figcaption></figure>
-<figure class="watch"><img src="assets/watch-music.png" alt="WaveC watch app music list showing All Songs and playlists"><figcaption>A standalone watch app — no phone, no email, no password for the kid.</figcaption></figure>
-<figure class="watch"><img src="assets/watch-podcasts.png" alt="WaveC watch app podcasts screen with Continue Listening and Recent Episodes"><figcaption>Podcasts with per-profile progress and offline downloads.</figcaption></figure>
-</div>
+<p class="intro">WaveC is a music and podcast system you run yourself: an iPhone app, a standalone Apple Watch app, and a backend deployed to your own Cloudflare account. There is no preset backend and no account with this project. One admin phone provisions the instance; other devices — watch, web, TV — pair to the backend with the admin's approval. You supply your own media.</p>
 
 <section>
-<h2>Why WaveC</h2>
-<div class="grid">
-<div class="card"><h3>One household instance</h3><p>One adult deploys a small backend into their own Cloudflare account, pairs their phone once, then provisions everyone else's devices from that phone — partner, tablet, and a kid's Apple Watch.</p></div>
-<div class="card"><h3>Kids need no account</h3><p>"Dad approved this watch" is the credential. The watch streams and downloads over cellular or Wi-Fi, plays to AirPods or its own speaker, and only sees what that child's profile allows.</p></div>
-<div class="card"><h3>Restrictions are server-side</h3><p>A kid profile's allowlist is enforced by the backend when listing, signing media URLs, and queueing downloads — not merely hidden in the UI.</p></div>
-<div class="card"><h3>Lost device? Revoke it</h3><p>Every device gets its own scoped, revocable token. Revoke one lost watch from the admin phone; everyone else keeps working. No password resets.</p></div>
-<div class="card"><h3>Your media, your instance</h3><p>WaveC ships with no music and no downloader. You upload files you have the rights to use into your own bucket; delete the deployment and WaveC is gone.</p></div>
-<div class="card"><h3>Music and podcasts, unmixed</h3><p>Separate worlds, manual podcast downloads, offline cache, and playback that keeps working locally even if daily free caps pause sync.</p></div>
-</div>
-</section>
-
-<section class="agent" id="for-your-agent">
-<h2>For your agent</h2>
-<p>WaveC is <strong>agent-first</strong>: this repo is written for an AI agent to set up on a human's behalf. Humans don't download an installer — they point their agent at the repo. Hand your agent this prompt:</p>
-<p class="prompt" id="agent-prompt">Set up WaveC for our family from this repository. Read AGENTS.md and wavec.manifest.json first, follow the runbook in order (configure → backend → build phone → claim → library → family devices), use the scripts in check/dry-run mode before applying anything, and show me verification evidence at each gate. Only ask me for the four human touchpoints: Cloudflare login, Apple team/signing confirmation, generating the bootstrap secret in my password manager, and pairing approvals. Never ask me for passwords, tokens, or secrets in chat, and never enable a paid plan.</p>
-<button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('agent-prompt').innerText);this.textContent='Copied'">Copy the prompt</button>
-<h3>What the agent does itself</h3>
-<ul>
-<li>Parameterizes the household config (<code>scripts/configure.sh</code>, dry-run by default, <code>--json</code> output, refuses placeholders).</li>
-<li>Deploys the backend to the human's Cloudflare account (<code>scripts/deploy-backend.sh</code>; apply requires an explicit ownership flag).</li>
-<li>Builds the phone and watch apps with the household's own Apple team — no App Store, no EAS account required.</li>
-<li>Verifies every gate (<code>scripts/verify.sh</code>: health, claim state, secret configuration, unauthenticated requests refused) and reports evidence, not just "done".</li>
-<li>Uploads the human-provided library with a scoped, expiring assistant token that cannot pair devices.</li>
-</ul>
-<h3>The only four human touchpoints</h3>
-<ol>
-<li><strong>Cloudflare login</strong> (with 2FA) and confirming the account is theirs before deploy.</li>
-<li><strong>Apple team/signing</strong> confirmation in Xcode.</li>
-<li><strong>Bootstrap secret</strong>: generate 32+ characters in a password manager, paste into Cloudflare — never into chat or the repo.</li>
-<li><strong>Pairing approvals</strong>: claim with the admin phone, then tap Approve per device and assign its profile/role.</li>
-</ol>
-<p class="muted">Prerequisites, honestly: a Mac with Xcode, Node.js LTS, a Cloudflare account (free tier is enough; R2 may require a payment method on file at $0 usage), and an Apple developer account — paid recommended, because free personal-team signing expires every 7 days. Full runbook: <a href="../AGENTS.md" data-repo="AGENTS.md">AGENTS.md</a> · machine-readable plan: <a href="../wavec.manifest.json" data-repo="wavec.manifest.json">wavec.manifest.json</a> · human summary: <a href="../SETUP.md" data-repo="SETUP.md">SETUP.md</a>.</p>
-</section>
-
-<section>
-<h2>Backend architecture</h2>
-<p>Single-tenant and deliberately small — designed to sit at a few percent of Cloudflare's free limits, with free R2 egress. There is <strong>no preset backend</strong>: every household deploys its own instance, and the apps contain no embedded backend URL or secret; a device learns its backend only during pairing.</p>
-<div class="arch">
-<div class="card"><h3>Cloudflare Worker</h3><p>The API surface (<code>/v2</code>): pairing, scoped device tokens (hashed at rest), library and podcast sync, remote commands, signed media URLs, and the <code>/setup</code> claim page.</p></div>
-<div class="card"><h3>Durable Object</h3><p>One household account object holds the state: profiles and roles (owner, second admin, member, kid, shared), paired principals, allowlists, progress, and the audit log.</p></div>
-<div class="card"><h3>R2 bucket</h3><p>Tracks and artwork live in the household's own R2 bucket, served via short-lived signed URLs. Media signing uses a secret the deploy script generates and pipes to Cloudflare — nobody needs to know it.</p></div>
-<div class="card"><h3>Clients</h3><p>Expo/React Native phone app (the admin surface), standalone SwiftUI watchOS app, shared pairing/wire-protocol types — plus an unsupported TV example extension showing how to build another surface.</p></div>
-</div>
-<h3>Pairing, briefly</h3>
-<ol>
-<li><strong>Claim once.</strong> The backend starts unclaimed and unusable. The admin sets the bootstrap secret, opens <code>/setup</code>, and pairs the first phone, which becomes the admin device.</li>
-<li><strong>Reverse-pair the family.</strong> Each device shows a short code; the admin phone shows an approval card; the admin picks whose device it is (profile + role) and taps Approve. The device receives its own scoped token. Knowing the code alone yields nothing.</li>
-<li><strong>Recover if needed.</strong> Lost every admin phone? Rotate the bootstrap secret, temporarily enable reclaim, pair a new phone, revoke unknowns, disable reclaim. Export and delete-all endpoints are built in.</li>
-</ol>
-</section>
-
-<section>
-<h2>Screenshots</h2>
+<h2>Phone</h2>
 <div class="shots">
-<figure class="phone"><img src="assets/phone-backend.png" alt="WaveC phone backend sheet explaining connecting a self-hosted backend with a pairing payload"><figcaption>Connecting your own backend: no account, no shared secret in the app, per-phone revocable token in the Keychain.</figcaption></figure>
-<figure class="watch"><img src="assets/watch-playlist.png" alt="WaveC watch playlist screen with a Play button and track list"><figcaption>Playlist on the watch, downloaded for offline playback.</figcaption></figure>
-<figure class="watch"><img src="assets/watch-complication.png" alt="Apple Watch face with the WaveC complication showing a progress arc"><figcaption>Logo-only complication with a thin outlined progress arc.</figcaption></figure>
-</div>
-<p class="muted">Simulator screenshots with seed/demo library data.</p>
-</section>
-
-<section>
-<h2>Privacy and telemetry</h2>
-<div class="grid">
-<div class="card"><h3>Telemetry stays home</h3><p>App-health telemetry is <strong>on by default but only to your own backend</strong> — there is no project server to phone home to. Events are bounded and allowlisted: no track titles, secrets, pairing codes, or tokens. Toggle it off in-app anytime; an explicit off persists, and the Worker can refuse ingestion entirely.</p></div>
-<div class="card"><h3>Honest limits</h3><p>No end-to-end encryption in v1: your Cloudflare account (and Cloudflare) can read state and media — the same trust class as any self-hosted service on someone else's cloud. Account compromise is root compromise, so 2FA is part of the design. Read <a href="../SECURITY.md" data-repo="SECURITY.md">SECURITY.md</a> before deploying.</p></div>
+<figure class="phone"><img src="assets/phone-music.png" alt="WaveC phone app music screen with playlists"><figcaption>Music</figcaption></figure>
+<figure class="phone"><img src="assets/phone-podcasts.png" alt="WaveC phone app podcasts screen with shows and episodes"><figcaption>Podcasts</figcaption></figure>
+<figure class="phone"><img src="assets/phone-nowplaying.png" alt="WaveC phone app now playing screen with artwork and transport controls"><figcaption>Now playing</figcaption></figure>
 </div>
 </section>
 
 <section>
-<h2>Cost</h2>
-<p>Designed for $0/month beyond the Apple developer fee. Nothing in this repo will enable a paid plan for you. R2 bills past 10 GB-month, so watch library size.</p>
+<h2>Watch</h2>
+<div class="shots">
+<figure class="watch"><img src="assets/watch-music.png" alt="WaveC watch app music list with All Songs and playlists"><figcaption>Music</figcaption></figure>
+<figure class="watch"><img src="assets/watch-podcasts.png" alt="WaveC watch app podcasts screen with Continue Listening and Recent Episodes"><figcaption>Podcasts</figcaption></figure>
+<figure class="watch"><img src="assets/watch-nowplaying.png" alt="WaveC watch app now playing screen with artwork, progress, and transport controls"><figcaption>Now playing</figcaption></figure>
+</div>
+<p class="muted">Simulator screenshots with demo data. The watch app is standalone: it streams and downloads over Wi-Fi or cellular with no phone present.</p>
+</section>
+
+<section>
+<h2>What it does</h2>
+<ul>
+<li>Music and podcasts are separate. Podcast downloads are manual; playback position syncs through the backend.</li>
+<li>Offline cache on phone and watch. The watch can cache the whole music library.</li>
+<li>One admin. The admin phone claims the backend, approves new devices, and can revoke any device's token.</li>
+<li>Profiles with roles (owner, admin, member, kid, shared). A kid profile's allowlist is enforced by the backend, not just hidden in the UI.</li>
+<li>Remote control between devices: start playback on another paired device from the phone.</li>
+<li>TV client in <code>examples/tv/</code> as a worked example of another surface. It is not part of the supported core.</li>
+</ul>
+</section>
+
+<section id="setup">
+<h2>Setup</h2>
+<p>The repo is written for an AI agent to set up. Give your agent this prompt:</p>
+<p class="prompt" id="agent-prompt">Set up WaveC from this repository. Read AGENTS.md and wavec.manifest.json first, follow the runbook in order (configure → backend → build phone → claim → library → pair devices), use the scripts in check/dry-run mode before applying anything, and show me verification evidence at each step. Only ask me for: Cloudflare login, Apple team/signing confirmation, generating the bootstrap secret in my password manager, and pairing approvals. Never ask me for passwords or secrets in chat, and never enable a paid plan.</p>
+<button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('agent-prompt').innerText);this.textContent='Copied'">Copy the prompt</button>
+<ol>
+<li><strong>Configure.</strong> <code>scripts/configure.sh</code> sets your bundle IDs, team, and names. Dry-run by default.</li>
+<li><strong>Deploy the backend</strong> to your Cloudflare account with <code>scripts/deploy-backend.sh</code>.</li>
+<li><strong>Build the phone and watch apps</strong> with your own Apple team. No App Store release; you build from source.</li>
+<li><strong>Claim.</strong> Set a bootstrap secret (32+ characters, from your password manager) in Cloudflare, open the backend's <code>/setup</code> page, and pair the admin phone.</li>
+<li><strong>Pair other devices.</strong> Each device shows a short code. The admin phone shows an approval card; approve it and assign a profile. The device gets its own revocable token.</li>
+</ol>
+<p class="muted">You need: a Mac with Xcode, Node.js LTS, a Cloudflare account (free tier is enough; R2 may require a payment method on file at $0 usage), and an Apple developer account. Paid is recommended — free personal-team signing expires every 7 days. Details: <a href="../AGENTS.md" data-repo="AGENTS.md">AGENTS.md</a> · <a href="../SETUP.md" data-repo="SETUP.md">SETUP.md</a> · <a href="../wavec.manifest.json" data-repo="wavec.manifest.json">wavec.manifest.json</a>.</p>
+<figure class="phone" style="margin-top:20px"><img src="assets/phone-backend.png" alt="WaveC phone backend sheet for connecting a self-hosted backend"><figcaption>Connecting the phone to your backend</figcaption></figure>
+</section>
+
+<section>
+<h2>Architecture</h2>
+<div class="diagram" role="img" aria-label="Diagram: phone, watch, web, and TV clients connect to a Cloudflare Worker, which uses a Durable Object for state and an R2 bucket for media.">
+<svg viewBox="0 0 920 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c9b8d6"/></marker></defs>
+<g fill="rgba(255,255,255,.07)" stroke="rgba(255,255,255,.25)">
+<rect x="10" y="15" width="180" height="52" rx="12"/><rect x="10" y="85" width="180" height="52" rx="12"/>
+<rect x="10" y="155" width="180" height="52" rx="12"/><rect x="10" y="225" width="180" height="52" rx="12"/>
+<rect x="350" y="105" width="220" height="90" rx="14"/>
+<rect x="700" y="35" width="210" height="80" rx="14"/><rect x="700" y="185" width="210" height="80" rx="14"/>
+</g>
+<g fill="#f5eef8" font-size="19" text-anchor="middle">
+<text x="100" y="48">Phone (admin)</text><text x="100" y="118">Watch</text>
+<text x="100" y="188">Web</text><text x="100" y="258">TV (example)</text>
+<text x="460" y="145">Cloudflare Worker</text>
+<text x="805" y="70">Durable Object</text><text x="805" y="220">R2 bucket</text>
+</g>
+<g fill="#c9b8d6" font-size="15" text-anchor="middle">
+<text x="460" y="170">pairing · sync · signed URLs</text>
+<text x="805" y="94">profiles · tokens · progress</text>
+<text x="805" y="244">tracks · artwork</text>
+</g>
+<g stroke="#c9b8d6" stroke-width="2" fill="none">
+<path d="M190 41 L345 125" marker-end="url(#arr)"/><path d="M190 111 L345 140" marker-end="url(#arr)"/>
+<path d="M190 181 L345 160" marker-end="url(#arr)"/><path d="M190 251 L345 175" marker-end="url(#arr)"/>
+<path d="M570 130 L695 80" marker-end="url(#arr)"/><path d="M570 170 L695 220" marker-end="url(#arr)"/>
+</g>
+</svg>
+</div>
+<ul>
+<li>One instance per deployment, in the owner's Cloudflare account. The apps contain no backend URL or secret; a device learns its backend during pairing.</li>
+<li>The Worker is the API: pairing, device tokens (hashed at rest), library and podcast sync, remote commands, short-lived signed media URLs.</li>
+<li>One Durable Object holds state: profiles, roles, allowlists, playback progress, audit log.</li>
+<li>Media lives in the owner's R2 bucket. Designed to stay within Cloudflare's free tier; R2 bills past 10 GB-month.</li>
+</ul>
+</section>
+
+<section>
+<h2>Privacy</h2>
+<p>Telemetry is on by default and goes only to your own backend — there is no project server. Events are a bounded allowlist: no track titles, secrets, pairing codes, or tokens. Turn it off in the app; the off setting persists. There is no end-to-end encryption in v1: whoever controls the Cloudflare account can read state and media. Read <a href="../SECURITY.md" data-repo="SECURITY.md">SECURITY.md</a> before deploying.</p>
 </section>
 
 <footer>
-<p>WaveC is Apache-2.0. Core release = phone + watch + backend; the TV client is an unsupported example extension.<br>
+<p>WaveC is Apache-2.0. Core: phone + watch + backend. TV is an unsupported example.<br>
 <a href="../README.md" data-repo="README.md">README</a> · <a href="../SETUP.md" data-repo="SETUP.md">Setup</a> · <a href="../AGENTS.md" data-repo="AGENTS.md">Agent runbook</a> · <a href="../SECURITY.md" data-repo="SECURITY.md">Security</a> · <a href="../CONTRIBUTING.md" data-repo="CONTRIBUTING.md">Contributing</a></p>
 </footer>
 </main>

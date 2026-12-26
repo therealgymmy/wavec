@@ -377,6 +377,22 @@ profile/role; kid device demonstrably cannot see non-allowlisted
 content (check, don't assume); playback works with the admin phone
 absent/off for watches (standalone is the point — test it).
 
+### Ship rule: UX gate before any upload (build 17)
+
+**No TestFlight/store upload of the watch app without
+`apps/watch/scripts/ux-gate.sh` PASS** on the exact source being
+archived. The gate runs unit tests, UI gesture-injection tests
+(real injected tap / drag-scroll / row-swipe / edge-swipe against
+the mock seed, asserting visible outcomes), and a screenshot
+matrix the operator must actually inspect. Static screenshots or
+programmatic entry-point calls are never sufficient proof — a
+build shipped that way with broken scroll and swipe. Any check
+the simulator cannot drive is **UNPROVEN and fail-closed**:
+shipping past it requires the owner's explicit waiver, recorded
+in the ship report. The full matrix lives in
+`apps/watch/UX-TESTS.md`; extend it whenever a defect escapes,
+so the owner is never the QA loop.
+
 ## 6. Verification gates (evidence checklist)
 
 Capture and show the human; store locally, never commit secrets.
@@ -514,5 +530,10 @@ library state (tracks uploaded and playing, or explicitly empty),
 devices paired with profiles/roles, Apple account type + next
 signing expiry if free, verify.sh evidence, where the bootstrap
 secret lives (password manager — not its value), and how to revoke
-a device. Then stop. No upsells, no extra surfaces, no TV example
-unless they ask.
+a device. Also state the telemetry posture plainly: app-health
+telemetry is on by default, goes only to this household's own
+backend (bounded, allowlisted events — no titles, secrets, pairing
+codes, or tokens), and can be toggled off in-app (explicit off
+persists) or refused at the Worker (`TELEMETRY_ENABLED="false"`);
+see `SECURITY.md`. Then stop. No upsells, no extra surfaces, no TV
+example unless they ask.

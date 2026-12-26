@@ -1,0 +1,127 @@
+#!/bin/zsh
+# WaveC Watch UX functionality gate — REQUIRED before any
+# TestFlight upload (see repo AGENTS.md ship rule and
+# UX-TESTS.md for the full matrix this enforces).
+#
+# Runs, on the watch simulator:
+#   1. Unit tests (pure logic: gesture arbitration rules,
+#      volume levels/bump decay, sync merge, telemetry).
+#   2. UI gesture-injection tests (UITests/): real injected
+#      tap / vertical drag scroll / row swipe / edge swipe
+#      against the DEBUG mock seed, asserting visible
+#      outcomes. Static screenshots alone NEVER pass this
+#      gate — build 16 shipped broken scroll+swipe that way.
+#   3. Screenshot matrix capture (mock screens) for visual
+#      inspection; the operator must actually look at them.
+#
+# Exit 0 only if every stage passes. Any stage that cannot
+# run is UNPROVEN and exits nonzero (fail-closed): shipping
+# past an UNPROVEN gate requires the owner's explicit waiver,
+# recorded in the ship report.
+#
+# Usage: scripts/ux-gate.sh [simulator-udid] [output-dir]
+# Env:   WAVEC_SIM_UDID overrides the default simulator.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+UDID="${1:-${WAVEC_SIM_UDID:-872883DB-2C0F-450B-8095-B7A6A372D767}}"
+OUT="${2:-$HOME/simtest/wavec-ux-gate}"
+DD="$OUT/dd"
+mkdir -p "$OUT"
+FAIL=0
+declare -a ROWS
+
+row() { ROWS+=("$1|$2|$3"); [ "$2" = "PASS" ] || FAIL=1; }
+
+command -v xcodegen >/dev/null || { echo "UNPROVEN: xcodegen missing"; exit 2; }
+xcodegen generate > "$OUT/xcodegen.log" 2>&1 \
+  || { echo "FAIL: xcodegen (see $OUT/xcodegen.log)"; exit 1; }
+xcrun simctl boot "$UDID" 2>/dev/null
+xcrun simctl bootstatus "$UDID" -b >/dev/null 2>&1 \
+  || { echo "UNPROVEN: simulator $UDID did not boot"; exit 2; }
+
+echo "== Stage 1: unit tests =="
+xcodebuild test -project WaveCWatch.xcodeproj -scheme WaveCWatchApp \
+  -configuration Debug \
+  -destination "platform=watchOS Simulator,id=$UDID" \
+  -derivedDataPath "$DD" \
+  -only-testing:WaveCWatchTests CODE_SIGNING_ALLOWED=NO \
+  > "$OUT/unit.log" 2>&1
+if [ $? -eq 0 ]; then
+  N=$(grep -oE "Executed [0-9]+ tests" "$OUT/unit.log" | tail -1)
+  row "Unit tests (logic/arbitration/volume)" PASS "$N"
+else
+  row "Unit tests (logic/arbitration/volume)" FAIL "see unit.log"
+fi
+
+echo "== Stage 2: UI gesture injection =="
+rm -rf "$OUT/uitests.xcresult"
+xcodebuild test -project WaveCWatch.xcodeproj -scheme WaveCWatchApp \
+  -configuration Debug \
+  -destination "platform=watchOS Simulator,id=$UDID" \
+  -derivedDataPath "$DD" \
+  -only-testing:WaveCWatchUITests CODE_SIGNING_ALLOWED=NO \
+  -resultBundlePath "$OUT/uitests.xcresult" \
+  > "$OUT/uitest.log" 2>&1
+UI_RC=$?
+# Per-test rows from the log so the table names each gesture.
+grep -E "Test Case .* (passed|failed)" "$OUT/uitest.log" \
+  | sed -E "s/.*\[(.*) (test[A-Za-z]+)\].* (passed|failed).*/\2 \3/" \
+  | sort -u > "$OUT/uitest-rows.txt"
+if [ -s "$OUT/uitest-rows.txt" ]; then
+  while read -r name verdict; do
+    if [ "$verdict" = "passed" ]; then
+      row "UI gesture: $name" PASS "injected touch, visible outcome"
+    else
+      row "UI gesture: $name" FAIL "see uitest.log"
+    fi
+  done < "$OUT/uitest-rows.txt"
+else
+  row "UI gesture suite" UNPROVEN "no test results parsed; see uitest.log"
+fi
+[ $UI_RC -ne 0 ] && FAIL=1
+
+echo "== Stage 3: screenshot matrix =="
+APP="$DD/Build/Products/Debug-watchsimulator/WaveC Watch App.app"
+BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" \
+  "$APP/Info.plist" 2>/dev/null)
+if [ -d "$APP" ] && [ -n "$BUNDLE" ]; then
+  xcrun simctl install "$UDID" "$APP" >/dev/null 2>&1
+  SHOTS=0
+  for screen in music playlist podcasts podcasts-mid podcasts-shows \
+      show nowplaying nowpaused nowpodcast nowvolume nowvolumesheet \
+      settings settings-diag comp50 comp95; do
+    xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null; sleep 1
+    xcrun simctl launch "$UDID" "$BUNDLE" --mock \
+      --mock-screen=$screen >/dev/null 2>&1
+    sleep 5
+    if xcrun simctl io "$UDID" screenshot \
+        "$OUT/shot-$screen.png" >/dev/null 2>&1; then
+      SHOTS=$((SHOTS+1))
+    fi
+  done
+  xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null
+  if [ $SHOTS -ge 14 ]; then
+    row "Screenshot matrix captured" PASS \
+      "$SHOTS screens in $OUT — operator must inspect each"
+  else
+    row "Screenshot matrix captured" FAIL "only $SHOTS screens"
+  fi
+else
+  row "Screenshot matrix captured" UNPROVEN "app bundle not found"
+fi
+
+echo ""
+echo "================ UX GATE ================"
+printf "%-52s %-9s %s\n" "CHECK" "VERDICT" "EVIDENCE"
+for r in "${ROWS[@]}"; do
+  IFS='|' read -r a b c <<< "$r"
+  printf "%-52s %-9s %s\n" "$a" "$b" "$c"
+done
+echo "========================================="
+if [ $FAIL -eq 0 ]; then
+  echo "UX GATE: PASS"
+else
+  echo "UX GATE: FAIL — do not ship (UNPROVEN/FAIL is fail-closed;"
+  echo "shipping past it needs the owner's explicit waiver)"
+fi
+exit $FAIL

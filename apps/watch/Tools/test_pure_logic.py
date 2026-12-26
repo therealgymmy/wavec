@@ -485,7 +485,11 @@ check("vol symbol", [vol_symbol(0), vol_symbol(0.3), vol_symbol(0.8)],
       ["speaker.slash.fill", "speaker.wave.1.fill",
        "speaker.wave.2.fill"])
 
-def page_after_swipe(current, root, x, y=0):
+def page_after_swipe(current, root, x, y=0, edge=True):
+    # Build 17 zone-locked: home pages only from edge origin;
+    # content drags belong to the list (row swipe actions).
+    if current == "home" and not edge:
+        return current
     if abs(x) < 44 or abs(x) < abs(y) * 1.35:
         return current
     if current == "home":
@@ -506,6 +510,9 @@ check("nav detail back native", page_after_swipe("home", False, 80), "home")
 check("nav detail actions native", page_after_swipe("home", False, -80), "home")
 check("nav short drag", page_after_swipe("home", True, 20), "home")
 check("nav vertical scroll", page_after_swipe("home", True, 60, 80), "home")
+check("nav content drag no page", page_after_swipe("home", True, -200, edge=False), "home")
+check("nav content drag right no page", page_after_swipe("home", True, 200, edge=False), "home")
+check("nav np back anywhere", page_after_swipe("nowPlaying", True, -80, edge=False), "home")
 
 def landing(has_queue, from_complication):
     return "nowPlaying" if has_queue else "home"
@@ -520,16 +527,8 @@ check("diff track", same_item("t3", "music", "t4", "music"), False)
 check("same id diff mode", same_item("x", "music", "x", "podcast"), False)
 check("no current", same_item(None, "idle", "t3", "music"), False)
 
-# Build 14: row touch claim waits for horizontal travel >6pt
-# (tap on revealed Play/Download/Mark must fire); explicit
-# Play resumes a paused loaded episode.
-def should_claim_row_touch(tx, ty):
-    return abs(tx) > 6 and abs(tx) >= abs(ty)
-check("claim tap", should_claim_row_touch(0, 0), False)
-check("claim jitter", should_claim_row_touch(6, 0), False)
-check("claim vertical", should_claim_row_touch(8, 40), False)
-check("claim swipe left", should_claim_row_touch(-7, 0), True)
-check("claim swipe right", should_claim_row_touch(12, 5), True)
+# Build 17: row-claim gesture deleted; explicit Play resumes
+# a paused loaded episode.
 def should_resume_loaded(force, playing):
     return force and not playing
 check("resume force paused", should_resume_loaded(True, False), True)

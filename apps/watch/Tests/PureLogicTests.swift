@@ -902,69 +902,47 @@ final class PureLogicTests: XCTestCase {
             [exact, justOver], now: now), ["exact"])
     }
 
-    // Build 7: the owner navigation model. Finger swipe RIGHT from
-    // home -> Now Playing, swipe LEFT -> Settings, reverse
-    // swipes return home; detail lists never page.
+    // Build 17 zone-locked navigation (owner Dec 25-26):
+    // edge swipe RIGHT from home -> Now Playing, edge swipe
+    // LEFT -> Settings, return swipes from anywhere on those
+    // pages; content-origin drags at home belong to the list
+    // (row swipe actions / scroll) and never page; detail
+    // lists never page.
     func testNavigationSwipeModel() {
         func swipe(_ current: WaveCPage, root: Bool = true,
-                   x: Double, y: Double = 0) -> WaveCPage {
+                   x: Double, y: Double = 0,
+                   edge: Bool = true) -> WaveCPage {
             NavigationLogic.pageAfterSwipe(
                 current: current, isHomeRoot: root,
                 translationX: x, translationY: y,
-                predictedEndTranslationX: x)
+                predictedEndTranslationX: x,
+                touchStartedAtEdge: edge)
         }
+        // Edge-origin home swipes page both ways.
         XCTAssertEqual(swipe(.home, x: 80), .nowPlaying)
         XCTAssertEqual(swipe(.home, x: -80), .settings)
-        XCTAssertEqual(swipe(.nowPlaying, x: -80), .home)
-        XCTAssertEqual(swipe(.nowPlaying, x: 80), .nowPlaying)
-        XCTAssertEqual(swipe(.settings, x: 80), .home)
-        XCTAssertEqual(swipe(.settings, x: -80), .settings)
+        // Content-origin home drags NEVER page, however far:
+        // they are row swipe-actions / list scroll. This is
+        // the build-17 regression rule (builds 11-16 used a
+        // row-claim drag gesture that killed swipeActions).
+        for x in [80.0, -80.0, 200.0, -200.0] {
+            XCTAssertEqual(swipe(.home, x: x, edge: false), .home)
+        }
+        // Return-home swipes work from anywhere.
+        XCTAssertEqual(swipe(.nowPlaying, x: -80, edge: false), .home)
+        XCTAssertEqual(swipe(.nowPlaying, x: 80, edge: false),
+                       .nowPlaying)
+        XCTAssertEqual(swipe(.settings, x: 80, edge: false), .home)
+        XCTAssertEqual(swipe(.settings, x: -80, edge: false),
+                       .settings)
         // Detail: swipe-right is native back, swipe-left is row
-        // actions; pager must not move.
+        // actions; pager must not move, even from the edge.
         XCTAssertEqual(swipe(.home, root: false, x: 80), .home)
         XCTAssertEqual(swipe(.home, root: false, x: -80), .home)
         // Taps / short drags / vertical list scrolls never page.
         XCTAssertEqual(swipe(.home, x: 20), .home)
         XCTAssertEqual(swipe(.home, x: 60, y: 80), .home)
         XCTAssertEqual(swipe(.home, x: 0, y: -120), .home)
-        // Build 11: touch started on a root swipe-action row
-        // (Recent Episodes download) — pager never pages, either
-        // direction, however far/fast the flick.
-        for x in [80.0, -80.0, 200.0, -200.0] {
-            XCTAssertEqual(
-                NavigationLogic.pageAfterSwipe(
-                    current: .home, isHomeRoot: true,
-                    translationX: x, translationY: 0,
-                    predictedEndTranslationX: x * 2,
-                    rowOwnsTouch: true),
-                .home)
-        }
-        // Same flicks off-row still page (pager preserved).
-        XCTAssertEqual(swipe(.home, x: -80), .settings)
-        XCTAssertEqual(swipe(.home, x: 80), .nowPlaying)
-        // Build 12 edge swipe (the owner Dec 25 16:03 PT): a
-        // swipe originating at the watch edge changes screen
-        // even over the Recent Episodes list (row owns the
-        // touch), in both directions per the pager model.
-        for x in [80.0, -80.0, 200.0, -200.0] {
-            XCTAssertEqual(
-                NavigationLogic.pageAfterSwipe(
-                    current: .home, isHomeRoot: true,
-                    translationX: x, translationY: 0,
-                    predictedEndTranslationX: x * 2,
-                    rowOwnsTouch: true,
-                    touchStartedAtEdge: true),
-                x > 0 ? .nowPlaying : .settings)
-        }
-        // Edge origin does not page from a detail list
-        // (native swipe-back / row actions keep the touch).
-        XCTAssertEqual(
-            NavigationLogic.pageAfterSwipe(
-                current: .home, isHomeRoot: false,
-                translationX: 80, translationY: 0,
-                predictedEndTranslationX: 160,
-                rowOwnsTouch: true, touchStartedAtEdge: true),
-            .home)
         // Edge-zone classification on Ultra 3 width (205pt):
         // 24pt zones; boundary inclusive; center is row
         // content; degenerate inputs are not edge.
@@ -1017,41 +995,10 @@ final class PureLogicTests: XCTestCase {
             tappedId: "t3", tappedMode: "music"))
     }
 
-    // Build 14 (the owner Dec 26): slid-open episode row, Play
-    // tap did nothing. Row touch claim must wait for real
-    // horizontal travel so taps on revealed actions (incl. at
-    // the screen edge) fire, while still claiming before the
-    // pager's 18pt threshold; explicit Play resumes a paused
-    // loaded episode, plain row tap does not.
-    func testRowTouchClaimAndForcePlay() {
-        // Tap / jitter: never claimed.
-        XCTAssertFalse(NavigationLogic.shouldClaimRowTouch(
-            translationX: 0, translationY: 0))
-        XCTAssertFalse(NavigationLogic.shouldClaimRowTouch(
-            translationX: 6, translationY: 0))
-        XCTAssertFalse(NavigationLogic.shouldClaimRowTouch(
-            translationX: -4, translationY: 2))
-        // Vertical list scroll: never claimed.
-        XCTAssertFalse(NavigationLogic.shouldClaimRowTouch(
-            translationX: 8, translationY: 40))
-        // Horizontal swipe either direction claims, before the
-        // pager's 18pt drag threshold.
-        XCTAssertTrue(NavigationLogic.shouldClaimRowTouch(
-            translationX: -7, translationY: 0))
-        XCTAssertTrue(NavigationLogic.shouldClaimRowTouch(
-            translationX: 12, translationY: 5))
-        XCTAssertLessThan(
-            NavigationLogic.rowTouchClaimThreshold, 18)
-        // Build 16 regression: the claim gesture's minimum
-        // distance must be > 0 (a zero-distance drag cancels
-        // the row Button's press, so taps never register) and
-        // still claim before the pager's 18pt threshold.
-        XCTAssertGreaterThan(
-            NavigationLogic.rowTouchGestureMinimumDistance, 0)
-        XCTAssertLessThan(
-            NavigationLogic.rowTouchGestureMinimumDistance, 18)
-        // Explicit Play (incl. build 16 row taps, forcePlay
-        // true) resumes only when paused.
+    // Explicit Play (Continue Listening, row tap forcePlay)
+    // resumes a paused loaded episode; already-playing or
+    // non-force entries do not restart it.
+    func testForcePlayResume() {
         XCTAssertTrue(NavigationLogic.shouldResumeLoaded(
             forcePlay: true, isPlaying: false))
         XCTAssertFalse(NavigationLogic.shouldResumeLoaded(

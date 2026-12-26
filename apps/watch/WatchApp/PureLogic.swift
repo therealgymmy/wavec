@@ -911,17 +911,19 @@ enum NavigationLogic {
         current: WaveCPage, isHomeRoot: Bool,
         translationX: Double, translationY: Double,
         predictedEndTranslationX: Double,
-        rowOwnsTouch: Bool = false,
         touchStartedAtEdge: Bool = false
     ) -> WaveCPage {
-        // Build 11 (the owner Dec 25 15:25 PT): a touch that started
-        // on a root row with swipe actions (Recent Episodes
-        // download/mark-played) belongs to the row. The pager
-        // must neither slide during the drag nor page on release.
-        // Build 12: unless the touch started at the screen
-        // edge — edge origin always belongs to the pager, even
-        // over a swipe-action row.
-        if rowOwnsTouch && !touchStartedAtEdge { return current }
+        // Build 17 zone-locked arbitration: at the home root
+        // only edge-origin swipes page. Content-origin
+        // horizontal drags belong to the list (row swipe
+        // actions Download/Mark, native List handling) and
+        // must never page — rows carry no competing drag
+        // gesture (the build 11-16 row-claim gesture killed
+        // swipeActions reveal + finger scroll). Now Playing /
+        // Settings return-home swipes work from anywhere.
+        if current == .home && !touchStartedAtEdge {
+            return current
+        }
         let horizontal = abs(translationX)
         guard horizontal >= 44,
               horizontal >= abs(translationY) * 1.35
@@ -968,36 +970,11 @@ enum NavigationLogic {
         return currentId == tappedId && currentMode == tappedMode
     }
 
-    /// Build 14 (the owner Dec 26): a swipe-action row claims
-    /// its touch only once the finger has actually travelled
-    /// horizontally past this many points — well before the
-    /// root pager's 18pt drag threshold, so row swipes still
-    /// win over paging, but a plain tap (on the row, or on a
-    /// revealed Play/Download/Mark button at the screen edge)
-    /// is never claimed or suppressed at touch-down. Claiming
-    /// at touch-down (builds 11–13) let an edge-origin tap on
-    /// the revealed actions empty the swipe-action content
-    /// mid-tap, so the button never fired.
-    static let rowTouchClaimThreshold = 6.0
-
-    /// Build 16 (the owner Dec 26): the row-claim DragGesture
-    /// must NOT use minimumDistance 0. A zero-distance drag
-    /// attached with simultaneousGesture to a List row Button
-    /// wins gesture arbitration at touch-down on watchOS and
-    /// cancels the button's press, so plain taps on Recent
-    /// Episode rows were never acknowledged (no highlight, no
-    /// play) even though shouldClaimRowTouch correctly said
-    /// "not a swipe". 10pt keeps taps (and tap jitter) with
-    /// the button while still claiming a horizontal row swipe
-    /// before the root pager's 18pt threshold.
-    static let rowTouchGestureMinimumDistance = 10.0
-
-    static func shouldClaimRowTouch(translationX: Double,
-                                    translationY: Double) -> Bool {
-        let horizontal = abs(translationX)
-        return horizontal > rowTouchClaimThreshold
-            && horizontal >= abs(translationY)
-    }
+    // Build 17: shouldClaimRowTouch / rowTouchClaimThreshold /
+    // rowTouchGestureMinimumDistance deleted with the row-claim
+    // gesture itself. Arbitration is origin-zone based
+    // (isEdgeOrigin + pageAfterSwipe); UITests inject the real
+    // gestures so this cannot regress silently again.
 
     /// An explicit play entry (Continue Listening and, since
     /// build 16, a plain episode row tap — there is no Play

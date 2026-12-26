@@ -1,5 +1,4 @@
 import SwiftUI
-import WatchKit
 
 enum PodcastRoute: Hashable {
     case show(String)
@@ -7,7 +6,7 @@ enum PodcastRoute: Hashable {
 
 /// Build 16: immediate visual acknowledgement for tap-to-play
 /// rows. The default watchOS List button highlight was not
-/// registering on Recent Episode rows (see rowTouchGesture),
+/// registering on Recent Episode rows (build 16),
 /// so the press state is explicit: pink wash + slight shrink
 /// while the finger is down, before playback starts.
 struct RowPressButtonStyle: ButtonStyle {
@@ -37,17 +36,15 @@ struct PodcastsHomeView: View {
     /// Owned by RootView: pager swipes only at this root; show
     /// detail keeps native back + episode swipe actions.
     @Binding var path: [PodcastRoute]
-    /// Build 11: Recent Episode rows claim their touch so the
-    /// root pager never slides while swipe actions reveal.
-    /// Build 12: touches originating in the screen edge zones
-    /// are NOT claimed — they belong to the pager (edge swipe
-    /// changes screen even over this list), and row swipe
-    /// actions are suppressed for the duration of such a
-    /// touch so Download/Mark never reveal mid-page-slide.
-    @Binding var rowOwnsTouch: Bool
-    @State private var rowTouchActive = false
-    @State private var rowTouchGeneration = 0
-    @State private var edgeTouchActive = false
+    // Build 17 gesture arbitration (zone-locked, no row drag
+    // gesture): Recent rows carry NO custom DragGesture. The
+    // build 11-16 simultaneous row-claim drag killed the
+    // List's native swipeActions reveal (and finger scroll
+    // on-wrist) — reproduced by UITests gesture injection.
+    // Arbitration is by touch origin instead: edge-zone
+    // touches belong to the root pager, row-content touches
+    // belong to the List (tap / vertical scroll / swipe
+    // actions), exactly like Music and show-detail rows.
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -141,8 +138,8 @@ struct PodcastsHomeView: View {
                     }
                 }
             }
-            .contentMargins(.bottom, 34, for: .scrollContent)
-            .scrollPosition(id: $scrollAnchor, anchor: .center)
+            // Build 17: no scrollPosition binding on this List
+            // (Music home has none and scrolls/swipes fine).
             .navigationTitle("Podcasts")
             .onAppear {
 #if DEBUG
@@ -188,67 +185,6 @@ struct PodcastsHomeView: View {
 }
 
 extension PodcastsHomeView {
-    /// Claims the touch for a swipe-action row once the finger
-    /// has travelled horizontally past the claim threshold,
-    /// still before the root pager's 18pt drag threshold, and holds
-    /// ownership 0.4s past release so the pager's onEnded
-    /// cannot page from the same flick. A plain tap is never
-    /// claimed: builds 11–13 claimed at touch-down, so tapping
-    /// a revealed action at the screen edge read as an
-    /// edge-origin touch, emptied the swipe-action content
-    /// mid-tap, and the button never fired (the owner Dec 26:
-    /// slid-open episode, Play tap did nothing). Build 16:
-    /// the gesture itself also needs a non-zero minimum
-    /// distance — DragGesture(minimumDistance: 0) simultaneous
-    /// with a List row Button cancels the button press at
-    /// touch-down on watchOS, so plain Recent Episode row taps
-    /// did nothing at all (no press highlight, no play), while
-    /// Continue/show/music rows without this gesture tapped
-    /// fine. 10pt leaves taps with the button and still claims
-    /// row swipes before the pager's 18pt threshold. Vertical
-    /// list scroll still works (simultaneous gesture).
-    /// Build 12: origin is read in global screen coordinates;
-    /// an edge-zone origin is yielded to the pager (row does
-    /// not claim it) and swipe actions are suppressed until
-    /// 0.4s after release so they cannot reveal while the
-    /// page slides. Generation counter guards both tails
-    /// against a following touch.
-    private var rowTouchGesture: some Gesture {
-        DragGesture(minimumDistance: CGFloat(
-                NavigationLogic.rowTouchGestureMinimumDistance),
-                        coordinateSpace: .global)
-            .onChanged { value in
-                guard !rowTouchActive,
-                      NavigationLogic.shouldClaimRowTouch(
-                        translationX: Double(value.translation.width),
-                        translationY: Double(value.translation.height))
-                else { return }
-                rowTouchActive = true
-                rowTouchGeneration += 1
-                let edgeOrigin = NavigationLogic.isEdgeOrigin(
-                    startX: Double(value.startLocation.x),
-                    width: Double(WKInterfaceDevice.current()
-                        .screenBounds.width))
-                if edgeOrigin {
-                    edgeTouchActive = true
-                } else {
-                    rowOwnsTouch = true
-                }
-            }
-            .onEnded { _ in
-                guard rowTouchActive else { return }
-                rowTouchActive = false
-                let generation = rowTouchGeneration
-                DispatchQueue.main.asyncAfter(
-                    deadline: .now() + 0.4) {
-                    if generation == rowTouchGeneration {
-                        rowOwnsTouch = false
-                        edgeTouchActive = false
-                    }
-                }
-            }
-    }
-
     // Not DEBUG-gated: the forced-reveal branch above compiles
     // in Release too (forceSwipeReveal is just false there).
     @ViewBuilder
@@ -284,39 +220,7 @@ extension PodcastsHomeView {
         let played = podcasts.isPlayed(episode.id)
         let progress = podcasts.progress(for: episode.id)
         let downloaded = downloads.localUrl(episode: episode) != nil
-#if DEBUG
-        // Screenshot proof only: forced revealed-actions state
-        // (swipeActions has no programmatic reveal in sim).
-        let forceSwipeReveal = MockSeed.isEnabled
-            && (MockSeed.screen == "podcasts-swipe"
-                || MockSeed.screen == "podcasts-swipe-short")
-            && podcasts.recentEpisodes.first?.episode.id == episode.id
-#else
-        let forceSwipeReveal = false
-#endif
-        if forceSwipeReveal {
-            // DEBUG screenshot state: actions revealed, page
-            // stationary (home dots/label unchanged below).
-            return AnyView(HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(episode.title)
-                        .font(.footnote.bold()).lineLimit(2)
-                    Text(show.title)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                // Revealed: Mark · Download only (build 16,
-                // no Play action — row tap plays). Icon-only
-                // 36pt shipped after comparing icon+short-
-                // label 46pt (--mock-screen=podcasts-swipe-short).
-                swipeMockAction("checkmark.circle.fill",
-                                label: "Mark", color: .green)
-                swipeMockAction("arrow.down.circle.fill",
-                                label: "Save", color: .blue)
-            })
-        }
-        return AnyView(Button {
+        return Button {
             // Tap = play/resume + jump to Now Playing (same
             // entry point as Continue / show detail rows).
             // forcePlay: tapping the loaded, paused episode
@@ -362,50 +266,48 @@ extension PodcastsHomeView {
                 }
             }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            // Build 12: an edge-origin touch belongs to the
-            // pager; suppress row actions for its duration.
-            if !edgeTouchActive {
-                // Build 16 (owner correction): swipe actions
-                // are Download + Mark only — NO Play action.
-                // Playing is tapping the episode row itself.
-                // Icon-only so the two actions are smaller /
-                // less crammed on the Ultra screen.
-                if downloaded {
-                    Button(role: .destructive) {
-                        downloads.deleteEpisode(
-                            id: episode.id,
-                            audioUrl: episode.audioUrl)
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .accessibilityLabel("Remove download")
-                } else {
-                    Button {
-                        // Secondary: download only, never
-                        // navigates.
-                        state.downloadEpisode(episode, show: show)
-                    } label: {
-                        Image(systemName: "arrow.down.circle")
-                    }
-                    .tint(.blue)
-                    .accessibilityLabel("Download")
-                }
-                Button {
-                    podcasts.markPlayed(episodeId: episode.id,
-                                        played: !played)
-                    Task { await state.flushPodcastSync() }
-                } label: {
-                    Image(systemName: played
-                          ? "circle" : "checkmark.circle")
-                }
-                .tint(.green)
-                .accessibilityLabel(played ? "Mark unplayed"
-                                    : "Mark played")
-            }
-        }
         .buttonStyle(RowPressButtonStyle())
-        .simultaneousGesture(rowTouchGesture))
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            // Build 17: no edge suppression — an edge-origin
+            // swipe pages via the root pager; actions revealed
+            // underneath are harmless and dismiss on return.
+            // Build 16 (owner correction): swipe actions
+            // are Download + Mark only — NO Play action.
+            // Playing is tapping the episode row itself.
+            // Icon-only so the two actions are smaller /
+            // less crammed on the Ultra screen.
+            if downloaded {
+                Button(role: .destructive) {
+                    downloads.deleteEpisode(
+                        id: episode.id,
+                        audioUrl: episode.audioUrl)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .accessibilityLabel("Remove download")
+            } else {
+                Button {
+                    // Secondary: download only, never
+                    // navigates.
+                    state.downloadEpisode(episode, show: show)
+                } label: {
+                    Image(systemName: "arrow.down.circle")
+                }
+                .tint(.blue)
+                .accessibilityLabel("Download")
+            }
+            Button {
+                podcasts.markPlayed(episodeId: episode.id,
+                                    played: !played)
+                Task { await state.flushPodcastSync() }
+            } label: {
+                Image(systemName: played
+                      ? "circle" : "checkmark.circle")
+            }
+            .tint(.green)
+            .accessibilityLabel(played ? "Mark unplayed"
+                                : "Mark played")
+        }
     }
 
     private func recentSubtitle(show: Show, episode: Episode,

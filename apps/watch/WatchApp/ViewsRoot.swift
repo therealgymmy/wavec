@@ -35,14 +35,11 @@ struct RootView: View {
     @State private var podcastPath: [PodcastRoute] = []
     @State private var dragOffset: CGFloat = 0
     @State private var suppressPager = false
-    /// Build 11: true while a touch that started on a root row
-    /// with swipe actions (Recent Episodes) is in flight, plus a
-    /// short tail after release. Build 14: the row claims the
-    /// touch after 6pt of horizontal travel (still before the
-    /// pager's 18pt threshold, so revealing Play/Download/Mark
-    /// never slides the page, and taps on the revealed actions
-    /// are never claimed).
-    @State private var rowOwnsTouch = false
+    // Build 17: no row-touch claim state. Arbitration is by
+    // touch origin zone (edge = pager, content = list), so
+    // rows carry no competing DragGesture — the build 11-16
+    // row-claim gesture killed native swipeActions reveal
+    // and Podcasts finger scroll (UITests-reproduced).
     @State private var didInitialLanding = false
     @State private var showPageLabel = true
     @State private var pageLabelHideTask: Task<Void, Never>?
@@ -156,8 +153,7 @@ struct RootView: View {
                 TabView(selection: $homeSection) {
                     MusicHomeView(path: $musicPath)
                         .tag(HomeSection.music)
-                    PodcastsHomeView(path: $podcastPath,
-                                     rowOwnsTouch: $rowOwnsTouch)
+                    PodcastsHomeView(path: $podcastPath)
                         .tag(HomeSection.podcasts)
                 }
                 .tabViewStyle(.verticalPage)
@@ -296,8 +292,12 @@ struct RootView: View {
                 let edgeOrigin = NavigationLogic.isEdgeOrigin(
                     startX: Double(value.startLocation.x),
                     width: Double(width))
+                // Home root: only edge-origin swipes page;
+                // content-origin horizontal drags belong to
+                // the list (row swipe actions). Now Playing /
+                // Settings: swipe toward home from anywhere.
                 guard !suppressPager,
-                      !rowOwnsTouch || edgeOrigin else {
+                      page != .home || edgeOrigin else {
                     dragOffset = 0
                     return
                 }
@@ -326,7 +326,7 @@ struct RootView: View {
                     startX: Double(value.startLocation.x),
                     width: Double(width))
                 guard !suppressPager,
-                      !rowOwnsTouch || edgeOrigin else {
+                      page != .home || edgeOrigin else {
                     withAnimation(.spring(
                         response: 0.32, dampingFraction: 0.88)) {
                         dragOffset = 0
@@ -339,7 +339,6 @@ struct RootView: View {
                     translationY: Double(value.translation.height),
                     predictedEndTranslationX: Double(
                         value.predictedEndTranslation.width),
-                    rowOwnsTouch: rowOwnsTouch,
                     touchStartedAtEdge: edgeOrigin)
                 go(to: target)
             }

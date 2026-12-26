@@ -874,6 +874,7 @@ struct SettingsView: View {
                 if MockSeed.isEnabled {
                     let target: Double? =
                         MockSeed.screen == "settings-artwork" ? nil
+                        : MockSeed.screen == "settings-diag" ? 0.88
                         : MockSeed.screen == "settings-mid" ? 0.5
                         : MockSeed.screen == "settings-bottom" ? 1
                         : nil

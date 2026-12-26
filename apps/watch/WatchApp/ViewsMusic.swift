@@ -417,11 +417,11 @@ struct NowPlayingView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .frame(width: 22)
                 VolumePills(level: engine.volumeLevel,
-                            pillWidth: 9, pillHeight: 12)
+                            pillWidth: 8, pillHeight: 12)
                 Text("\(engine.volumeLevel)/10")
                     .font(.footnote.bold().monospacedDigit())
                     .lineLimit(1)
-                    .frame(width: 36, alignment: .trailing)
+                    .frame(width: 46, alignment: .trailing)
             }
             if VolumeLogic.isSystemCapped(
                 appGain: engine.appVolumeGain,

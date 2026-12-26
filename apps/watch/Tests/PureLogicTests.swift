@@ -388,6 +388,23 @@ final class PureLogicTests: XCTestCase {
                 .count, 10)
     }
 
+    func testDerivedAppGroup() {
+        // Build 18: widget must derive the same suite the app
+        // writes even if the Info.plist key goes missing.
+        XCTAssertEqual(
+            NowPlayingSnapshotStore.derivedAppGroup(
+                bundleID: "com.example.wavecwatch.watchkitapp.widget"),
+            "group.com.example.wavecwatch")
+        XCTAssertEqual(
+            NowPlayingSnapshotStore.derivedAppGroup(
+                bundleID: "com.example.wavecwatch.watchkitapp"),
+            "group.com.example.wavecwatch")
+        XCTAssertEqual(
+            NowPlayingSnapshotStore.derivedAppGroup(
+                bundleID: "com.example.wavecwatch"),
+            "group.com.example.wavecwatch")
+    }
+
     func testComplicationProgressMath() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         func snap(elapsed: Double, duration: Double, playing: Bool,

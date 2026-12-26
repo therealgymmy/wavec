@@ -123,6 +123,20 @@ echo "== Stage 4: complication structure =="
 # shipped widget drew a ring around the logo — progress
 # invisible on-wrist, screenshots green. The shipped corner
 # MUST be the system widgetLabel arc the harness mirrors.
+# Build 18 root cause: WaveCAppGroup nested inside the widget
+# Info.plist NSExtension dict -> widget read a wrong App Group
+# suite -> snapshot always idle -> no progress arc. Both
+# Info.plists must carry it at TOP level.
+if /usr/libexec/PlistBuddy -c "Print :WaveCAppGroup" \
+     Widget/Info.plist >/dev/null 2>&1 \
+   && /usr/libexec/PlistBuddy -c "Print :WaveCAppGroup" \
+     WatchApp/Info.plist >/dev/null 2>&1; then
+  row "App Group key top-level in both plists" PASS \
+    "widget + app read the same snapshot suite"
+else
+  row "App Group key top-level in both plists" FAIL \
+    "WaveCAppGroup missing/nested in an Info.plist"
+fi
 if grep -q "widgetLabel" Widget/WaveCWidget.swift \
    && grep -q "timerInterval" Widget/WaveCWidget.swift; then
   row "Complication corner = system bezel arc" PASS \

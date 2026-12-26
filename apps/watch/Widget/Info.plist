@@ -24,8 +24,8 @@
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.widgetkit-extension</string>
-		<key>WaveCAppGroup</key>
+	</dict>
+	<key>WaveCAppGroup</key>
 	<string>$(WAVEC_APP_GROUP)</string>
-</dict>
 </dict>
 </plist>

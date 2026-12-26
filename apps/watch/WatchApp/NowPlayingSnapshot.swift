@@ -28,8 +28,33 @@ enum NowPlayingSnapshotStore {
     /// project.yml, patched by scripts/configure.sh), so the group follows the
     /// household's bundle ID instead of a hardcoded identifier.
     static var appGroup: String {
-        Bundle.main.object(forInfoDictionaryKey: "WaveCAppGroup") as? String
-            ?? "group.wavecwatch"
+        if let g = Bundle.main.object(
+            forInfoDictionaryKey: "WaveCAppGroup") as? String,
+           !g.isEmpty, !g.contains("$(") {
+            return g
+        }
+        // Fallback derived from the bundle ID. Build 18 root
+        // cause: WaveCAppGroup was nested inside the widget
+        // Info.plist NSExtension dict, so the widget read nil,
+        // fell back to a wrong suite, and the complication
+        // rendered idle forever (logo + empty circle) while
+        // the app wrote the real group. Never fall back to a
+        // hardcoded suite again.
+        return derivedAppGroup(
+            bundleID: Bundle.main.bundleIdentifier ?? "")
+    }
+
+    /// group.<container bundle id>: strip .watchkitapp and
+    /// .watchkitapp.widget suffixes from app/widget bundle IDs.
+    static func derivedAppGroup(bundleID: String) -> String {
+        var base = bundleID
+        for suffix in [".watchkitapp.widget", ".watchkitapp"] {
+            if base.hasSuffix(suffix) {
+                base = String(base.dropLast(suffix.count))
+                break
+            }
+        }
+        return "group." + base
     }
     static let key = "nowPlayingSnapshot.v1"
 

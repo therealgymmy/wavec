@@ -52,12 +52,50 @@ UI tests, and marked as such — never silently "passed".
 - [ ] Podcast speed control; progress/resume position correct
 - [ ] Artwork present; missing-artwork fallback deliberate
 
-### Crown / system volume (build 20)
-- [ ] Crown on Now Playing moves the REAL system volume via
-      WKInterfaceVolumeControl(.local); HUD % = system %
-      (wrist proof: Control Center slider agrees; simulator
-      has no Crown injection — structural gate + unit tests
-      only, never faked as driven)
+### Crown / system volume (build 20/21)
+- [x] HARD BLOCKER: Crown on Now Playing moves the REAL
+      system volume. UNPROVEN = gate FAIL, no upload, no
+      waiver (owner, Dec 26 2026: build 20 shipped on
+      structural proof alone and Crown was dead on-wrist).
+      Crown injection DOES exist (XCUIDevice
+      rotateDigitalCrown; Device Hub pointer-over-Crown +
+      scroll) — the earlier "no injection" claim was wrong.
+      Dec 26 2026 sim runs (load-normal): Crown input
+      PROVEN reaching app — minimal focused probe
+      0 -> 69, Settings native List scroll to bottom
+      (testCrownProbeMoves / testCrownScrollsSettings
+      PASS; earlier Settings assertion targeted the
+      Diagnostics header, absent from a11y tree).
+      Simulator system volume PROVEN inert: Now Playing
+      60 -> 60 -> 60, tap-ring 60 -> 60, volume sheet
+      60 -> 60, volume control alone + real playback
+      60 -> 60, system NowPlayingView + real playback
+      60 -> 60 (DEBUG volprobe/npprobe screens).
+      testCrownOnNowPlayingMovesSystemVolume /
+      testCrownInVolumeSheetMovesSystemVolume /
+      testCrownAfterTappingRingMovesSystemVolume encode
+      this and FAIL in sim by design. Proof = those tests
+      passing (future sim), or
+      direct dev install to owner's watch: Crown moves HUD %,
+      Control Center slider agrees, telemetry
+      volume.system_changed lands. Only then flip
+      CORE_PROOF in scripts/ux-gate.sh to PROVEN (date +
+      method) in the shipping commit.
+      WAIVER (build 21 only): owner explicitly waived this
+      gate Dec 26 2026 5:22 PM PT ("waive this gate and
+      deploy to test flight i will validate") after the
+      simulator-inert proof above. Build 21 shipped to
+      TestFlight Internal under that waiver with Crown
+      system volume still UNPROVEN pending owner's
+      on-wrist validation. Validation landed Dec 26 2026
+      6:40 PM PT: owner confirmed Crown fixed on-wrist
+      in build 21. CORE_PROOF flipped to PROVEN
+      (date + method) in scripts/ux-gate.sh. The waiver
+      does not waive future builds; the hard blocker
+      stands for any new UNPROVEN core interaction.
+- [ ] Focus path: refocus timer while Now Playing active,
+      resignFocus when inactive, no tap overlay over ring
+      (build 20 root causes), focus_attempt telemetry
 - [ ] No app-gain levels/pills/bump-decay anywhere; player
       gain 1.0 normally (unit-proven)
 - [ ] Quiet mode ON: gain exactly 0.5, moon badge on artwork,

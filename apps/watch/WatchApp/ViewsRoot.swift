@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WatchKit
 
 /// Build 7 navigation (the owner Dec 25, 13:07 PT): "Scrolling goes
 /// between music, podcast. Swipe to the right is now playing.
@@ -80,7 +81,19 @@ struct RootView: View {
 
     var body: some View {
 #if DEBUG
-        if MockSeed.isEnabled && MockSeed.screen.hasPrefix("comp") {
+        if MockSeed.isEnabled && MockSeed.screen == "crownprobe" {
+            CrownProbeView()
+        } else if MockSeed.isEnabled
+                    && MockSeed.screen == "volprobe" {
+            VolumeProbeView()
+        } else if MockSeed.isEnabled
+                    && MockSeed.screen == "npprobe" {
+            NowPlayingProbeView()
+        } else if MockSeed.isEnabled
+                    && MockSeed.screen == "settingsprobe" {
+            SettingsView(isActive: true)
+        } else if MockSeed.isEnabled
+                    && MockSeed.screen.hasPrefix("comp") {
             ComplicationPreviewView(screen: MockSeed.screen)
         } else {
             mainContent
@@ -707,7 +720,6 @@ struct SettingsView: View {
     @State private var confirmClearArtwork = false
     @State private var crownValue: Double = 0
     @State private var scrollAnchor: String?
-    @FocusState private var crownFocused: Bool
 
     /// Row anchors in visual order, conditional rows included
     /// only when present so every crown detent lands on a real
@@ -863,6 +875,15 @@ struct SettingsView: View {
             .contentMargins(.bottom, 34, for: .scrollContent)
             .scrollPosition(id: $scrollAnchor, anchor: .center)
             .scrollIndicators(.hidden)
+            // Crown = native List scroll. Build 21 probes:
+            // digitalCrownRotation on NavigationStack AND on
+            // the List both never received injected Crown
+            // (scrollable List claims it natively), while a
+            // plain focused view does. Native scroll updates
+            // scrollAnchor -> crownValue sync below, so the
+            // indicator tracks. Hide green system accessory;
+            // custom pink indicator is the one indicator.
+            .digitalCrownAccessory(.hidden)
             .onChange(of: crownValue) { _, value in
                 // Crown detent -> scroll that row into view.
                 // proxy.scrollTo, not scrollPosition assignment:
@@ -885,7 +906,6 @@ struct SettingsView: View {
 #else
                 Task { await artworkCache.refreshStats() }
 #endif
-                crownFocused = isActive
 #if DEBUG
                 // Screenshot matrix: programmatic crown-equivalent
                 // scroll to artwork / middle / bottom rows through
@@ -920,26 +940,6 @@ struct SettingsView: View {
         .overlay(alignment: .trailing) {
             if isActive { scrollIndicator }
         }
-        .simultaneousGesture(TapGesture().onEnded {
-            // Button/toggle taps can move focus; re-arm crown.
-            if isActive { crownFocused = true }
-        })
-        // Crown = Settings row scrolling on this page only.
-        // focusable MUST precede digitalCrownRotation.
-        .focusable(isActive)
-        .focused($crownFocused)
-        .digitalCrownRotation(
-            $crownValue, from: 0, through: 1,
-            by: SettingsScrollLogic.detentStep(count: anchors.count),
-            sensitivity: .medium, isContinuous: false,
-            isHapticFeedbackEnabled: true)
-        // Custom pink indicator above is the one indicator;
-        // hide the green system crown accessory (build 11).
-        .digitalCrownAccessory(.hidden)
-        .focusEffectDisabled()
-        .onChange(of: isActive) { _, active in
-            crownFocused = active
-        }
         .onChange(of: scrollAnchor) { _, anchor in
             // Touch scroll -> re-sync crown position so the next
             // detent continues from where the finger left off.
@@ -953,12 +953,6 @@ struct SettingsView: View {
                     count: anchors.count) / 2 {
                 crownValue = synced
             }
-        }
-        .onChange(of: confirmUnpair) { _, presented in
-            if !presented && isActive { crownFocused = true }
-        }
-        .onChange(of: confirmClearArtwork) { _, presented in
-            if !presented && isActive { crownFocused = true }
         }
     }
 
@@ -1308,6 +1302,106 @@ struct ComplicationPreviewView: View {
             }
         }
         .frame(width: 25, height: 12.5)
+    }
+}
+#endif
+
+#if DEBUG
+/// Crown diagnostic (build 21): minimal focused
+/// digitalCrownRotation with NO pager/TabView mounted.
+/// If injected Crown cannot move this, Crown input is not
+/// reaching the app in this simulator/session at all; if
+/// it moves, the pager focus architecture is the culprit.
+struct CrownProbeView: View {
+    @State private var value: Double = 0
+    @FocusState private var focused: Bool
+    var body: some View {
+        VStack {
+            Text("CrownProbe")
+            Text("value \(Int(value))")
+                .accessibilityLabel("CrownProbe value \(Int(value))")
+        }
+        .focusable(true)
+        .focused($focused)
+        .digitalCrownRotation(
+            $value, from: -100, through: 100, by: 1,
+            sensitivity: .high, isContinuous: true,
+            isHapticFeedbackEnabled: false)
+        .onAppear { focused = true }
+        .onTapGesture { focused = true }
+    }
+}
+
+/// Volume diagnostic (build 21): WKInterfaceVolumeControl
+/// alone, no pager/TabView/Settings competing for Crown
+/// focus. Percent label reads outputVolume via engine poll.
+struct VolumeProbeView: View {
+    @EnvironmentObject private var engine: AudioEngine
+    var body: some View {
+        VStack {
+            Text("VolumeProbe")
+            SystemVolumeControl(isActive: true)
+                .frame(width: 92, height: 92)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    "VolumeProbe system volume "
+                    + "\(VolumeLogic.percent(engine.systemOutputVolume)) percent")
+            Text("\(VolumeLogic.percent(engine.systemOutputVolume))%")
+        }
+        .task {
+            // Real long-form playback: WKInterfaceVolumeControl
+            // (.local) may only claim Crown while audio plays.
+            if let tone = PlayStateSelfTest.makeToneWav(
+                seconds: 120, name: "volprobe") {
+                engine.playMusic(
+                    entries: [AudioEngine.Entry(
+                        id: "volprobe", title: "Volume Probe",
+                        subtitle: "Probe", album: "Probe",
+                        durationSec: 120, url: tone,
+                        isLocal: true, artworkUrl: nil,
+                        artworkData: nil)],
+                    startIndex: 0)
+            }
+            while !Task.isCancelled {
+                engine.refreshSystemVolume()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+    }
+}
+#endif
+
+
+#if DEBUG
+/// System NowPlayingView diagnostic (build 21): Crown =
+/// volume by system design, non-scrolling controller.
+struct NowPlayingProbeView: View {
+    @EnvironmentObject private var engine: AudioEngine
+    var body: some View {
+        VStack {
+            NowPlayingView()
+            Text("NPProbe \(VolumeLogic.percent(engine.systemOutputVolume)) percent")
+                .accessibilityLabel(
+                    "NPProbe system volume "
+                    + "\(VolumeLogic.percent(engine.systemOutputVolume)) percent")
+        }
+        .task {
+            if let tone = PlayStateSelfTest.makeToneWav(
+                seconds: 120, name: "npprobe") {
+                engine.playMusic(
+                    entries: [AudioEngine.Entry(
+                        id: "npprobe", title: "NP Probe",
+                        subtitle: "Probe", album: "Probe",
+                        durationSec: 120, url: tone,
+                        isLocal: true, artworkUrl: nil,
+                        artworkData: nil)],
+                    startIndex: 0)
+            }
+            while !Task.isCancelled {
+                engine.refreshSystemVolume()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
     }
 }
 #endif

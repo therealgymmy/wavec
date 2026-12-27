@@ -289,6 +289,203 @@ final class GestureMatrixTests: XCTestCase {
         attach("nowplaying-transport")
     }
 
+    /// CORE (build 21): Crown on Now Playing moves the real
+    /// system volume. XCUIDevice.rotateDigitalCrown injects
+    /// Crown rotation in the simulator (Xcode 13+); the volume
+    /// ring's accessibility label carries the true system %
+    /// (outputVolume, polled 2x/s while Now Playing visible),
+    /// so a label change after rotation proves the focused
+    /// WKInterfaceVolumeControl received Crown input AND the
+    /// system volume moved. Build 20 shipped this UNPROVEN
+    /// and Crown was dead on-wrist — hard gate blocker.
+    func testCrownOnNowPlayingMovesSystemVolume() {
+        launch(screen: "nowplaying")
+        let ring = element(containing: "Rotate Digital Crown")
+        XCTAssertTrue(ring.waitForExistence(timeout: 5),
+                      "System volume ring missing on Now Playing")
+        // Let the refocus timer (0.35s + 0.7s) arm Crown focus.
+        sleep(2)
+        func percent() -> Int? {
+            let label = ring.label
+            // "System volume NN percent. Rotate Digital Crown..."
+            let parts = label.split(separator: " ")
+            guard parts.count > 2 else { return nil }
+            return Int(parts[2])
+        }
+        let before = percent()
+        attach("crown-volume-before")
+        NSLog("CROWNTEST before=%@ label=%@",
+              before.map(String.init) ?? "nil", ring.label)
+        // Down first (before may be 100), then up past start.
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: -2.0, velocity: .fast)
+        sleep(2)
+        let afterDown = percent()
+        attach("crown-volume-after-down")
+        NSLog("CROWNTEST afterDown=%@ label=%@",
+              afterDown.map(String.init) ?? "nil", ring.label)
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 2.0, velocity: .fast)
+        sleep(2)
+        let afterUp = percent()
+        attach("crown-volume-after-up")
+        NSLog("CROWNTEST afterUp=%@ label=%@",
+              afterUp.map(String.init) ?? "nil", ring.label)
+        let values = [before, afterDown, afterUp].compactMap { $0 }
+        XCTAssertEqual(values.count, 3,
+                       "Could not parse system % from ring label")
+        XCTAssertTrue(
+            Set(values).count > 1,
+            "Crown rotation did not move system volume: "
+            + "before=\(values[0]) down=\(values[1]) up=\(values[2])")
+        if let b = before, let d = afterDown, b > 0 {
+            XCTAssertLessThan(d, b,
+                              "Crown down did not lower system %")
+        }
+        if let d = afterDown, let u = afterUp, d < 100 {
+            XCTAssertGreaterThan(u, d,
+                                 "Crown up did not raise system %")
+        }
+    }
+
+    /// Crown input reaches the app at all (distinguishes
+    /// "simulator Crown inert" from "volume control inert"):
+    /// Crown on Settings scrolls rows via digitalCrownRotation.
+    func testCrownScrollsSettings() {
+        launch(screen: "settings")
+        sleep(2)
+        attach("crown-settings-before")
+        let diagBefore = element(containing: "Diagnostics").exists
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 8.0, velocity: .fast)
+        sleep(2)
+        attach("crown-settings-after")
+        // Diagnostics section header is not in the
+        // accessibility tree and Crown delta 8 scrolls past
+        // it to the bottom (build 21 screenshots: Pairing /
+        // Unpair visible). Assert the bottom row instead.
+        let diagAfter = element(containing: "Unpair watch")
+        NSLog("CROWNTEST settings diagBefore=%@ unpairAfter=%@",
+              diagBefore ? "yes" : "no",
+              diagAfter.exists ? "yes" : "no")
+        XCTAssertTrue(diagAfter.waitForExistence(timeout: 3),
+                      "Crown rotation did not scroll Settings "
+                      + "to bottom (Unpair)")
+    }
+
+    /// Diagnostic variant: Crown in the volume sheet (big
+    /// system control, isActive always true) and after
+    /// tapping the ring on Now Playing (tap = select).
+    func testCrownInVolumeSheetMovesSystemVolume() {
+        // Via long-press from Now Playing, NOT the
+        // nowvolumesheet mock screen: that seed pins the
+        // displayed % (seedMockVolume) so it cannot move.
+        launch(screen: "nowplaying")
+        let ring = element(containing: "Rotate Digital Crown")
+        XCTAssertTrue(ring.waitForExistence(timeout: 5))
+        ring.press(forDuration: 1.0)
+        sleep(2)
+        func sheetPercent() -> Int? {
+            // Sheet shows "NN%" big text.
+            let el = app.staticTexts.matching(
+                NSPredicate(format: "label MATCHES %@",
+                            "[0-9]+%")).firstMatch
+            guard el.exists else { return nil }
+            return Int(el.label.dropLast())
+        }
+        let before = sheetPercent()
+        NSLog("CROWNTEST sheet before=%@",
+              before.map(String.init) ?? "nil")
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: -2.0, velocity: .fast)
+        sleep(2)
+        let after = sheetPercent()
+        attach("crown-sheet-after")
+        NSLog("CROWNTEST sheet afterDown=%@",
+              after.map(String.init) ?? "nil")
+        XCTAssertNotNil(before)
+        XCTAssertNotNil(after)
+        XCTAssertNotEqual(before, after,
+                          "Crown in volume sheet did not move "
+                          + "system % (\(before ?? -1) -> "
+                          + "\(after ?? -1))")
+    }
+
+    /// Diagnostic: tap-to-select first, then Crown. Apple
+    /// docs: "After selecting the volume control, the user
+    /// can increase or decrease the audio's volume using the
+    /// crown." If this passes while the no-tap test fails,
+    /// focus() alone is not selecting the control.
+    func testCrownAfterTappingRingMovesSystemVolume() {
+        launch(screen: "nowplaying")
+        let ring = element(containing: "Rotate Digital Crown")
+        XCTAssertTrue(ring.waitForExistence(timeout: 5))
+        sleep(2)
+        func percent() -> Int? {
+            let parts = ring.label.split(separator: " ")
+            guard parts.count > 2 else { return nil }
+            return Int(parts[2])
+        }
+        let before = percent()
+        ring.tap()
+        sleep(2)
+        // Slow single revolution (AutoMobile spike: tap to
+        // focus first; fast multi-turn can be dropped).
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: -1.0, velocity: .slow)
+        sleep(2)
+        let after = percent()
+        attach("crown-tap-ring-after")
+        NSLog("CROWNTEST tapRing before=%@ afterDown=%@",
+              before.map(String.init) ?? "nil",
+              after.map(String.init) ?? "nil")
+        XCTAssertNotNil(before)
+        XCTAssertNotNil(after)
+        XCTAssertNotEqual(before, after,
+                          "Crown after tapping ring did not "
+                          + "move system %")
+    }
+
+    /// Diagnostic: Crown reaches a minimal focused
+    /// digitalCrownRotation with no pager mounted.
+    func testCrownProbeMoves() {
+        launch(screen: "crownprobe")
+        let label = element(containing: "CrownProbe value")
+        XCTAssertTrue(label.waitForExistence(timeout: 5))
+        sleep(1)
+        label.tap()
+        sleep(1)
+        let before = label.label
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 1.0, velocity: .fast)
+        sleep(2)
+        attach("crown-probe-after")
+        NSLog("CROWNTEST probe before=%@ after=%@",
+              before, label.label)
+        XCTAssertNotEqual(before, label.label,
+                          "Crown probe value did not move")
+    }
+
+    // No volprobe/npprobe tests in suite: Dec 26 2026 both
+    // proved simulator system volume inert (60->60 with
+    // real playback, volume control alone and system
+    // NowPlayingView), while Crown input reaches the app
+    // (testCrownProbeMoves 0->69, Settings scrolls).
+    // Probe views remain DEBUG-only for wrist/sim retest.
+    func testCrownScrollsSettingsProbe() {
+        launch(screen: "settingsprobe")
+        sleep(2)
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 8.0, velocity: .fast)
+        sleep(2)
+        attach("crown-settings-probe-after")
+        let diag = element(containing: "Unpair watch")
+        NSLog("CROWNTEST settingsprobe unpair=%@",
+              diag.exists ? "yes" : "no")
+        XCTAssertTrue(diag.waitForExistence(timeout: 3),
+                      "Crown did not scroll Settings alone")
+    }
+
     func testSettingsDiagnosticsReachable() {
         launch(screen: "settings-diag")
         sleep(1)

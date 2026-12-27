@@ -15,9 +15,26 @@
 #      inspection; the operator must actually look at them.
 #
 # Exit 0 only if every stage passes. Any stage that cannot
-# run is UNPROVEN and exits nonzero (fail-closed): shipping
-# past an UNPROVEN gate requires the owner's explicit waiver,
-# recorded in the ship report.
+# run is UNPROVEN and exits nonzero (fail-closed).
+#
+# HARD BLOCKER (owner, Dec 26 2026, after build 20 shipped
+# with Crown volume UNPROVEN and dead on-wrist): an UNPROVEN
+# CORE interaction — the feature the build exists for — is a
+# gate FAIL. No waiver, no escape hatch, no upload. The
+# CORE_PROOF registry below is enforced by this script: any
+# core interaction not marked PROVEN (with proof date/method)
+# fails the gate. Proof for wrist-only interactions comes
+# from a direct dev install to the owner's watch, then the
+# registry flips to PROVEN in the same commit that ships.
+#
+# WAIVER (build 21 only, Dec 26 2026 5:22 PM PT): owner
+# explicitly waived this gate for the build 21 TestFlight
+# upload to validate Crown on-wrist. Validation landed
+# Dec 26 2026 6:40 PM PT: owner confirmed Crown fixed
+# on-wrist in build 21, so CORE_PROOF below is PROVEN.
+# The waiver was a one-build owner decision recorded in
+# UX-TESTS.md, not an escape hatch in this script, and
+# does not waive build 22+.
 #
 # Usage: scripts/ux-gate.sh [simulator-udid] [output-dir]
 # Env:   WAVEC_SIM_UDID overrides the default simulator.
@@ -133,20 +150,52 @@ elif [ -n "$APP" ]; then
   row "Screenshot matrix captured" UNPROVEN "app bundle not found"
 fi
 
-echo "== Stage 4: volume structure =="
+echo "== Stage 4: core interaction proof (HARD BLOCKER) =="
+# Registry: name|status|proof. Status must be PROVEN.
+# Crown system volume: XCUIDevice.rotateDigitalCrown
+# injects Crown in the simulator (the earlier "no Crown
+# injection" claim was wrong). Dec 26 2026: Crown input
+# proven reaching app (probe 0->69, Settings scrolls);
+# simulator system volume proven inert (Now Playing /
+# tap-ring / sheet / volprobe / system NowPlayingView
+# all 60->60, real playback included). PROVEN
+# Dec 26 2026 6:40 PM PT: owner confirmed Crown fixed
+# on-wrist in TestFlight build 21 (waiver validation).
+CORE_PROOF=(
+  "Crown on Now Playing moves system volume|PROVEN|Dec 26 2026 owner wrist validation, TestFlight build 21"
+)
+for entry in "${CORE_PROOF[@]}"; do
+  IFS='|' read -r cname cstatus cproof <<< "$entry"
+  if [ "$cstatus" = "PROVEN" ]; then
+    row "CORE: $cname" PASS "$cproof"
+  else
+    row "CORE: $cname" FAIL "UNPROVEN core interaction — hard blocker, no upload ($cproof)"
+  fi
+done
+
+echo "== Stage 4b: volume structure =="
 # Build 20: Crown must own the real system volume via
 # WKInterfaceVolumeControl(.local); discrete app-gain levels
-# must be gone. Crown rotation itself has no simulator
-# injection API, so the wrist check (Crown moves system %,
+# must be gone. Crown rotation is injected in UITests via
+# XCUIDevice.rotateDigitalCrown; the wrist check (Crown moves system %,
 # Control Center agrees) is operator proof, recorded
 # in the ship report — this row proves structure only.
+# Structural checks that would have caught build 20:
+# repeated refocus timer, resignFocus on inactive, no tap
+# overlay covering the ring, focus/volume telemetry wired.
 if grep -q "WKInterfaceVolumeControl(origin: .local)" \
      WatchApp/ViewsMusic.swift \
+   && grep -q "scheduledTimer" WatchApp/ViewsMusic.swift \
+   && grep -q "resignFocus" WatchApp/ViewsMusic.swift \
+   && grep -q "volume.focus_attempt" WatchApp/ViewsMusic.swift \
+   && grep -q "volume.system_changed" WatchApp/ViewsMusic.swift \
+   && ! grep -A3 "SystemVolumeControl(" WatchApp/ViewsMusic.swift \
+        | grep -q "Color.clear" \
    && grep -q "quietMode" WatchApp/AudioEngine.swift \
    && ! grep -rq "appVolumeGain\|VolumePills\|gain(forLevel" \
         WatchApp/; then
   row "System volume control + Quiet mode" PASS \
-    "WKInterfaceVolumeControl(.local); no app-gain levels; Crown wrist-proof in report"
+    "control + refocus timer + resign + telemetry; no overlay; no app-gain levels"
 else
   row "System volume control + Quiet mode" FAIL \
     "system control missing or app-gain levels remain"
@@ -191,7 +240,7 @@ echo "========================================="
 if [ $FAIL -eq 0 ]; then
   echo "UX GATE: PASS"
 else
-  echo "UX GATE: FAIL — do not ship (UNPROVEN/FAIL is fail-closed;"
-  echo "shipping past it needs the owner's explicit waiver)"
+  echo "UX GATE: FAIL — do not ship. UNPROVEN core interaction"
+  echo "is a hard blocker: no waiver, no upload."
 fi
 exit $FAIL

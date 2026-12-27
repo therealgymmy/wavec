@@ -114,7 +114,7 @@ enum PlayStateSelfTest {
     }
 
     /// 16 kHz mono 16-bit PCM sine WAV in tmp.
-    private static func makeToneWav(seconds: Double,
+    static func makeToneWav(seconds: Double,
                                     name: String = "tone") -> URL? {
         let sampleRate = 16_000
         let frames = Int(seconds * Double(sampleRate))

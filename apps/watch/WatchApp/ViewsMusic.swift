@@ -348,8 +348,14 @@ struct NowPlayingView: View {
             if !active { showVolumeHUD = false }
             if active { engine.refreshSystemVolume() }
         }
-        .onChange(of: engine.systemOutputVolume) { _, _ in
+        .onChange(of: engine.systemOutputVolume) { _, value in
             guard isActive, !showVolumeSheet else { return }
+            // Wrist-proof telemetry: a Crown turn that moves
+            // system volume lands here (App Health verifiable).
+            state.telemetry.log(
+                "volume.system_changed", screen: "nowplaying",
+                outcome: "observed",
+                props: ["percent": VolumeLogic.percent(value)])
             flashVolumeHUD()
         }
         .onChange(of: showVolumeSheet) { _, open in
@@ -716,16 +722,25 @@ struct NowPlayingView: View {
     /// (route + Quiet mode). The ring sits in the secondary
     /// row where the old app-gain speaker button was.
     private var volumeButton: some View {
-        ZStack {
-            SystemVolumeControl(isActive: isActive && !showVolumeSheet)
-                .frame(width: 38, height: 28)
-            // Tap target over the ring's centre for the sheet;
-            // Crown focus stays with the control itself.
-            Color.clear
-                .frame(width: 38, height: 28)
-                .contentShape(Rectangle())
-                .onTapGesture { showVolumeSheet = true }
-        }
+        // Build 21 fix: NO tap overlay over the ring. Build 20
+        // covered the WKInterfaceVolumeControl with a clear
+        // tap target; the system control never got selected/
+        // focused and Crown did nothing on-wrist. The ring
+        // itself now receives taps (select = Crown focus);
+        // long-press opens the sheet.
+        SystemVolumeControl(
+            isActive: isActive && !showVolumeSheet,
+            onFocusAttempt: {
+                state.telemetry.log(
+                    "volume.focus_attempt", screen: "nowplaying",
+                    outcome: "observed",
+                    props: ["percent": VolumeLogic.percent(
+                        engine.systemOutputVolume)])
+            })
+            .frame(width: 38, height: 28)
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.6)
+                    .onEnded { _ in showVolumeSheet = true })
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             "System volume \(VolumeLogic.percent(engine.systemOutputVolume)) percent. "
@@ -817,9 +832,60 @@ struct VolumeSheetView: View {
 /// system turns it green while Crown is turning.
 struct SystemVolumeControl: WKInterfaceObjectRepresentable {
     var isActive: Bool
+    var onFocusAttempt: (() -> Void)? = nil
 
     final class Coordinator {
+        weak var control: WKInterfaceVolumeControl?
+        var timer: Timer?
         var wasActive = false
+        var reportedFocus = false
+
+        func setActive(_ active: Bool,
+                       onFocusAttempt: (() -> Void)?) {
+            if active {
+                // Build 20 root cause: a single focus() on the
+                // inactive->active edge, fired during the pager
+                // transition while this page was still .disabled
+                // and home/Settings crown focus was mounted, was
+                // silently lost; Crown did nothing on-wrist.
+                // Known SwiftUI pattern (dev forums): focus
+                // async after appearing AND re-focus on a timer
+                // while visible, because SwiftUI focus changes
+                // (taps, page dots, sheet) steal it back.
+                focusNow(onFocusAttempt: onFocusAttempt)
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.35) { [weak self] in
+                    self?.focusNow(onFocusAttempt: onFocusAttempt)
+                }
+                if timer == nil {
+                    timer = Timer.scheduledTimer(
+                        withTimeInterval: 0.7, repeats: true
+                    ) { [weak self] _ in
+                        self?.control?.focus()
+                    }
+                }
+            } else {
+                timer?.invalidate()
+                timer = nil
+                reportedFocus = false
+                control?.resignFocus()
+            }
+            wasActive = active
+        }
+
+        private func focusNow(onFocusAttempt: (() -> Void)?) {
+            control?.focus()
+            if !reportedFocus {
+                reportedFocus = true
+                onFocusAttempt?()
+            }
+        }
+
+        func dismantle() {
+            timer?.invalidate()
+            timer = nil
+            control?.resignFocus()
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -828,18 +894,24 @@ struct SystemVolumeControl: WKInterfaceObjectRepresentable {
         context: Self.Context) -> WKInterfaceVolumeControl {
         let control = WKInterfaceVolumeControl(origin: .local)
         control.setTintColor(UIColor(red: 1, green: 0.18, blue: 0.33, alpha: 1))
+        context.coordinator.control = control
         return control
     }
 
     func updateWKInterfaceObject(
         _ control: WKInterfaceVolumeControl,
         context: Self.Context) {
-        // Focus only on the inactive->active edge so Crown
-        // ownership follows the visible pager page/sheet and
-        // never steals home paging or Settings scrolling.
-        if isActive && !context.coordinator.wasActive {
-            control.focus()
+        context.coordinator.control = control
+        if isActive != context.coordinator.wasActive
+            || (isActive && context.coordinator.timer == nil) {
+            context.coordinator.setActive(
+                isActive, onFocusAttempt: onFocusAttempt)
         }
-        context.coordinator.wasActive = isActive
+    }
+
+    static func dismantleWKInterfaceObject(
+        _ control: WKInterfaceVolumeControl,
+        coordinator: Coordinator) {
+        coordinator.dismantle()
     }
 }

@@ -24,6 +24,41 @@ import WatchKit
 /// scroll position left behind (home stays mounted).
 /// Interpretation flagged in report: "swipe right" = finger
 /// moves right. Bottom indicator buttons are a tap fallback.
+/// Hides Home (incl. its TabView crown indicator) when the
+/// pager has settled off-home. Opacity does not hide the
+/// system indicator; .hidden() does (build 24 sim proof).
+struct HomeVisibility: ViewModifier {
+    var visible: Bool
+    func body(content: Content) -> some View {
+        if visible {
+            content
+        } else {
+            content.hidden()
+        }
+    }
+}
+
+/// The one Crown owner at a time (build 24). RootView's
+/// @FocusState holds exactly one of these; see crownFocus.
+enum CrownTarget: Hashable {
+    // Home has NO explicit target: crownFocus = nil there and
+    // the vertical-page TabView routes Crown natively (list
+    // scroll + Music/Podcasts paging at boundaries). Putting
+    // .focused on the Home lists broke that native routing
+    // in sim (build 24 iteration 1: Crown dead on return
+    // Home) — explicit focus only where the custom pager
+    // must steal ownership from Home: Settings + volume ring.
+    case settings
+    case nowPlaying
+
+    var telemetryName: String {
+        switch self {
+        case .settings: return "settings"
+        case .nowPlaying: return "nowplaying"
+        }
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var engine: AudioEngine
@@ -42,6 +77,33 @@ struct RootView: View {
     // row-claim gesture killed native swipeActions reveal
     // and Podcasts finger scroll (UITests-reproduced).
     @State private var didInitialLanding = false
+    // Build 24 Crown focus (owner Dec 27, builds 21-23 all
+    // failed the swipe entry state on-wrist): this pager is a
+    // custom ZStack — all pages stay mounted, offset offscreen.
+    // watchOS binds the Crown to ONE scrollable/focusable view
+    // and does NOT transfer ownership when a custom pager
+    // offsets pages, toggles .disabled, delays arming (build
+    // 23), or unmounts/remounts pages (build 22, Crown dead
+    // everywhere). Home's list kept ownership over Now Playing
+    // (its scroll bar bled through; volume needed a tap) and
+    // over Settings (no default Crown scroll). Fix: ONE
+    // @FocusState enum at pager level is the single source of
+    // truth for Crown ownership. Settings list + volume ring
+    // are .focused($crownFocus, equals:); Home is nil (native
+    // TabView routing — .focused on Home lists broke it in
+    // sim). Every page change explicitly assigns it — the
+    // transfer the system only does for native transitions.
+    @FocusState private var crownFocus: CrownTarget?
+    // Build 24: Home TabView's vertical-page indicator is a
+    // system overlay that renders whenever the TabView is in
+    // the hierarchy — offset, .disabled and
+    // digitalCrownAccessory(.hidden) (container AND list
+    // level) all failed to hide it over Now Playing in sim
+    // screenshots. Fade Home out after the pager settles
+    // off-home; restore instantly on return so the slide
+    // animation still shows it leaving.
+    @State private var homeVisible =
+        RootView.initialPage == .home
     @State private var showPageLabel = true
     @State private var pageLabelHideTask: Task<Void, Never>?
     @State private var showPagerHints: Bool = {
@@ -157,16 +219,25 @@ struct RootView: View {
                     onBack: { go(to: .home) },
                     suppressPager: $suppressPager,
                     forceVolumeHUD: forceVolumeHUD,
-                    forceVolumeSheet: forceVolumeSheet)
+                    forceVolumeSheet: forceVolumeSheet,
+                    crownFocus: $crownFocus)
                     .offset(x: offset(for: .nowPlaying, width: width))
                     .disabled(page != .nowPlaying)
                     .allowsHitTesting(page == .nowPlaying)
                     .accessibilityHidden(page != .nowPlaying)
-
+                    // No scroll indicator on Now Playing, ever:
+                    // Crown there is volume, not scroll. (The
+                    // bleed-through bar in builds 21-23 was
+                    // Home's focused list; crownFocus transfer
+                    // is the fix, this keeps the accessory off
+                    // this page regardless.)
+                    .digitalCrownAccessory(.hidden)
                 TabView(selection: $homeSection) {
-                    MusicHomeView(path: $musicPath)
+                    MusicHomeView(path: $musicPath,
+                                  showsCrownAccessory: page == .home)
                         .tag(HomeSection.music)
-                    PodcastsHomeView(path: $podcastPath)
+                    PodcastsHomeView(path: $podcastPath,
+                                     showsCrownAccessory: page == .home)
                         .tag(HomeSection.podcasts)
                 }
                 .tabViewStyle(.verticalPage)
@@ -181,8 +252,15 @@ struct RootView: View {
                 .disabled(page != .home)
                 .allowsHitTesting(page == .home)
                 .accessibilityHidden(page != .home)
-
-                SettingsView(isActive: page == .settings)
+                .modifier(HomeVisibility(visible: homeVisible))
+                // Crown accessory is a system overlay: mounted
+                // Home bleeds its scroll bar over Now Playing
+                // (build 21 defect). Show only on its own page;
+                // native indicator returns on Music/Podcasts.
+                .digitalCrownAccessory(
+                    page == .home ? .automatic : .hidden)
+                SettingsView(isActive: page == .settings,
+                             crownFocus: $crownFocus)
                     .frame(width: width,
                            height: max(geo.size.height
                                        - geo.safeAreaInsets.top
@@ -192,6 +270,8 @@ struct RootView: View {
                     .disabled(page != .settings)
                     .allowsHitTesting(page == .settings)
                     .accessibilityHidden(page != .settings)
+                    .digitalCrownAccessory(
+                        page == .settings ? .automatic : .hidden)
 
                 if page == .home && isHomeRoot && showPagerHints {
                     pagerEdgeHints
@@ -218,6 +298,7 @@ struct RootView: View {
         .ignoresSafeArea(.container, edges: [.top, .bottom])
         .onAppear {
             flashPageLabel()
+            claimCrownFocus()
             guard !didInitialLanding else { return }
             didInitialLanding = true
 #if DEBUG
@@ -237,8 +318,31 @@ struct RootView: View {
         .onChange(of: state.nowPlayingRequest) { _, _ in
             go(to: .nowPlaying)
         }
-        .onChange(of: page) { _, _ in flashPageLabel() }
-        .onChange(of: homeSection) { _, _ in flashPageLabel() }
+        .onChange(of: page) { _, newPage in
+            flashPageLabel()
+            claimCrownFocus()
+            if newPage == .home {
+                homeVisible = true
+            } else {
+                Task { @MainActor in
+                    try? await Task.sleep(
+                        nanoseconds: 500_000_000)
+                    if page != .home { homeVisible = false }
+                }
+            }
+        }
+        .onChange(of: homeSection) { _, _ in
+            flashPageLabel()
+            if page == .home { claimCrownFocus() }
+        }
+        .onChange(of: crownFocus) { _, target in
+            // Instrumented (build 24): App Health can verify
+            // Crown ownership follows the visible page.
+            state.telemetry.log(
+                "crown.focus_changed", screen: "pager",
+                outcome: "observed",
+                props: ["kind": target?.telemetryName ?? "none"])
+        }
         .onOpenURL { url in
             // Complication tap (wavecwatch://nowplaying|home).
             // Re-check for a real queue: a stale snapshot must
@@ -280,6 +384,41 @@ struct RootView: View {
 
     private func offset(for target: WaveCPage, width: CGFloat) -> CGFloat {
         CGFloat(target.rawValue - page.rawValue) * width + dragOffset
+    }
+
+    /// Explicit Crown ownership transfer (build 24). Assign
+    /// immediately on page/section change AND re-assign after
+    /// the pager spring settles: during the transition the
+    /// incoming page is still offset/.disabled, and a focus
+    /// assignment into a disabled subtree can be dropped —
+    /// the settle re-assign (defocus first, so it is a real
+    /// change) is what makes the claim stick. This is not
+    /// build 23's delayed arming: ownership moves at swipe
+    /// start, the second assign only repairs a dropped one.
+    private var crownTarget: CrownTarget? {
+        switch page {
+        case .nowPlaying: return .nowPlaying
+        case .settings: return .settings
+        case .home: return nil
+        }
+    }
+
+    private func claimCrownFocus() {
+        crownFocus = crownTarget
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            // Recompute: page/section may have moved again.
+            let target = crownTarget
+            if crownFocus != target {
+                crownFocus = target
+            } else if target != nil {
+                // Force a real focus change cycle so a claim
+                // dropped during the transition is retried.
+                crownFocus = nil
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                crownFocus = crownTarget
+            }
+        }
     }
 
     private func go(to target: WaveCPage) {
@@ -510,6 +649,8 @@ struct PairingView: View {
                 reverseBody
             }
         }
+        .scrollIndicators(.hidden)
+        .digitalCrownAccessory(.hidden)
         .navigationTitle("WaveC")
         .onAppear {
             if !manualEntry, state.pairRequestState == .idle {
@@ -708,6 +849,9 @@ struct PairingView: View {
 /// crown focus never steals home paging / Now Playing volume.
 struct SettingsView: View {
     var isActive: Bool = false
+    /// Pager-level Crown ownership (build 24); nil in probes.
+    var crownFocus: FocusState<CrownTarget?>.Binding? = nil
+    @FocusState private var localCrownFocus: CrownTarget?
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var downloads: DownloadManager
@@ -873,17 +1017,31 @@ struct SettingsView: View {
                 }
             }
             .contentMargins(.bottom, 34, for: .scrollContent)
+            // Build 24: Crown ownership is explicit — this
+            // list owns the Crown only while Settings is the
+            // visible pager page (RootView assigns crownFocus
+            // on every page change). Native indicator stays.
+            .focused(crownFocus ?? $localCrownFocus,
+                     equals: .settings)
+            // Native Apple indicator on Settings (owner
+            // Dec 27), only while Settings is visible. Must
+            // be on the List itself: container-level
+            // digitalCrownAccessory does not reach the
+            // scroll view that owns the accessory (build
+            // 24 screenshot proof: Home TabView indicator
+            // bled over Now Playing despite container
+            // .hidden).
+            .digitalCrownAccessory(isActive ? .visible : .hidden)
+            .scrollIndicators(.visible)
             .scrollPosition(id: $scrollAnchor, anchor: .center)
-            .scrollIndicators(.hidden)
             // Crown = native List scroll. Build 21 probes:
             // digitalCrownRotation on NavigationStack AND on
             // the List both never received injected Crown
             // (scrollable List claims it natively), while a
             // plain focused view does. Native scroll updates
-            // scrollAnchor -> crownValue sync below, so the
-            // indicator tracks. Hide green system accessory;
-            // custom pink indicator is the one indicator.
-            .digitalCrownAccessory(.hidden)
+            // scrollAnchor -> crownValue sync below. Native
+            // Apple scroll indicator stays (owner Dec 27:
+            // nice to see; custom pink bar removed build 22).
             .onChange(of: crownValue) { _, value in
                 // Crown detent -> scroll that row into view.
                 // proxy.scrollTo, not scrollPosition assignment:
@@ -937,9 +1095,6 @@ struct SettingsView: View {
             }
             }
         }
-        .overlay(alignment: .trailing) {
-            if isActive { scrollIndicator }
-        }
         .onChange(of: scrollAnchor) { _, anchor in
             // Touch scroll -> re-sync crown position so the next
             // detent continues from where the finger left off.
@@ -954,31 +1109,6 @@ struct SettingsView: View {
                 crownValue = synced
             }
         }
-    }
-
-    /// Visible scroll indicator (build 8): thumb tracks the
-    /// crown/touch scroll fraction down the right edge. Native
-    /// List indicator hidden so there is exactly one, and it
-    /// always moves with crown detents.
-    private var scrollIndicator: some View {
-        GeometryReader { geo in
-            let trackHeight = max(geo.size.height - 92, 40)
-            let thumbHeight: CGFloat = 34
-            let fraction = CGFloat(min(max(crownValue, 0), 1))
-            ZStack(alignment: .top) {
-                Capsule().fill(Color.white.opacity(0.18))
-                    .frame(width: 5, height: trackHeight)
-                Capsule().fill(Color.pink)
-                    .frame(width: 5, height: thumbHeight)
-                    .offset(y: fraction
-                            * max(trackHeight - thumbHeight, 0))
-            }
-            .frame(width: 5, height: trackHeight)
-            .position(x: geo.size.width - 4,
-                      y: geo.size.height / 2 + 14)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     /// Downloaded X/Y · MB/total MB · NN% with progress bar and a

@@ -14,6 +14,10 @@ struct MusicHomeView: View {
     /// pager swipes only act at the root; in detail, swipe-right
     /// is native back and swipe-left is row actions).
     @Binding var path: [MusicRoute]
+    /// Crown accessory (TabView page/scroll indicator) only
+    /// while Home is the visible pager page; otherwise it
+    /// bleeds over Now Playing/Settings (build 24).
+    var showsCrownAccessory: Bool = true
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -79,6 +83,9 @@ struct MusicHomeView: View {
                 }
             }
             .contentMargins(.bottom, 34, for: .scrollContent)
+            .digitalCrownAccessory(
+                showsCrownAccessory ? .visible : .hidden)
+            .scrollIndicators(.visible)
             .navigationTitle("Music")
             .navigationDestination(for: MusicRoute.self) { route in
                 switch route {
@@ -277,6 +284,10 @@ struct NowPlayingView: View {
     @Binding var suppressPager: Bool
     var forceVolumeHUD: Bool = false
     var forceVolumeSheet: Bool = false
+    /// Pager-level Crown ownership (build 24): the volume
+    /// ring is the Crown target while Now Playing is visible.
+    var crownFocus: FocusState<CrownTarget?>.Binding? = nil
+    @FocusState private var localCrownFocus: CrownTarget?
 
     @State private var showVolumeSheet = false
     @State private var showVolumeHUD = false
@@ -285,12 +296,14 @@ struct NowPlayingView: View {
          onBack: @escaping () -> Void = {},
          suppressPager: Binding<Bool> = .constant(false),
          forceVolumeHUD: Bool = false,
-         forceVolumeSheet: Bool = false) {
+         forceVolumeSheet: Bool = false,
+         crownFocus: FocusState<CrownTarget?>.Binding? = nil) {
         self.isActive = isActive
         self.onBack = onBack
         self._suppressPager = suppressPager
         self.forceVolumeHUD = forceVolumeHUD
         self.forceVolumeSheet = forceVolumeSheet
+        self.crownFocus = crownFocus
         self._showVolumeSheet = State(initialValue: forceVolumeSheet)
         self._showVolumeHUD = State(initialValue: forceVolumeHUD)
     }
@@ -738,6 +751,18 @@ struct NowPlayingView: View {
                         engine.systemOutputVolume)])
             })
             .frame(width: 38, height: 28)
+            // Build 24: SwiftUI Crown ownership for the ring.
+            // Builds 21-23 relied on WKInterfaceVolumeControl
+            // .focus() alone while Home's list stayed mounted
+            // and kept Crown ownership (scroll bar over Now
+            // Playing, tap required on-wrist). RootView now
+            // assigns crownFocus = .nowPlaying on the swipe;
+            // the WatchKit focus() timer below then selects
+            // the system control inside an already-owned page.
+            .focusable(true)
+            .focused(crownFocus ?? $localCrownFocus,
+                     equals: .nowPlaying)
+            .digitalCrownAccessory(.hidden)
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.6)
                     .onEnded { _ in showVolumeSheet = true })

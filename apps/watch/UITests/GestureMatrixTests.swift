@@ -486,6 +486,192 @@ final class GestureMatrixTests: XCTestCase {
                       "Crown did not scroll Settings alone")
     }
 
+    /// Build 22 escaped defect (owner Dec 27): first swipe
+    /// Home -> Now Playing left Crown focus on Home's scroll
+    /// view (right-edge scroll bar); volume needed a tap.
+    /// Build 22 fix (unmount non-settled pages) REGRESSED
+    /// on-wrist Dec 27: Crown dead in Settings AND Now
+    /// Playing (remounted pages never reclaim Crown focus).
+    /// Build 23: all pages stay mounted, volume focus arms
+    /// after swipe settles, native indicators restored on
+    /// Music/Podcasts/Settings. Assert Crown rotation does
+    /// not page/scroll back, ring present.
+    func testCrownFocusAfterSwipeToNowPlayingNoTap() {
+        launch(screen: "podcasts")
+        XCTAssertTrue(element(containing: "Recent Episodes")
+            .waitForExistence(timeout: 5))
+        drag(from: CGVector(dx: 0.03, dy: 0.5),
+             to: CGVector(dx: 0.85, dy: 0.5))
+        sleep(2)
+        let ring = element(containing: "Rotate Digital Crown")
+        XCTAssertTrue(ring.waitForExistence(timeout: 5),
+                      "Volume ring missing after swipe")
+        NSLog("CROWNTEST swipeFocus ringHasFocus=%@ label=%@",
+              ring.hasFocus ? "yes" : "no", ring.label)
+        attach("crown-swipe-focus-before")
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: -2.0, velocity: .fast)
+        sleep(2)
+        attach("crown-swipe-focus-after")
+        NSLog("CROWNTEST swipeFocusAfter ringHasFocus=%@ label=%@",
+              ring.hasFocus ? "yes" : "no", ring.label)
+        XCTAssertTrue(app.buttons["Pause"].exists
+                      || app.buttons["Play"].exists,
+                      "Crown left Now Playing (scroll focus stole it)")
+        // NOTE: XCUI hasFocus reflects nothing on watchOS
+        // here (diagnostic dump Dec 27: no element reports
+        // hasFocus even where Crown demonstrably scrolls
+        // Settings). Ownership proof is behavioral, in
+        // testCrownOnNowPlayingDoesNotScrollHome below.
+    }
+
+    /// Build 24 ownership proof for Now Playing: Crown
+    /// rotation there must NOT scroll/page the mounted Home
+    /// list behind it. Before the fix Home kept Crown
+    /// ownership over Now Playing (scroll bar bleed, tap
+    /// required for volume); rotating Crown on Now Playing
+    /// scrolled/paged Home. System volume itself is inert
+    /// in sim, so "Home untouched" + Settings/Home swipe
+    /// tests are the sim-provable half; volume move is the
+    /// wrist check.
+    func testCrownOnNowPlayingDoesNotScrollHome() {
+        launch(screen: "podcasts")
+        let recent = element(containing: "Recent Episodes")
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        let recentY = recent.frame.minY
+        drag(from: CGVector(dx: 0.03, dy: 0.5),
+             to: CGVector(dx: 0.85, dy: 0.5))
+        sleep(2)
+        XCTAssertTrue(app.buttons["Pause"].exists
+                      || app.buttons["Play"].exists,
+                      "Swipe did not page to Now Playing")
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 8.0, velocity: .fast)
+        sleep(2)
+        attach("crown-nowplaying-rotate")
+        drag(from: CGVector(dx: 0.8, dy: 0.5),
+             to: CGVector(dx: 0.15, dy: 0.5))
+        sleep(2)
+        attach("crown-nowplaying-home-after")
+        let recentAfter = element(containing: "Recent Episodes")
+        let music = element(containing: "All Songs")
+        NSLog("CROWNTEST npRotate recentY=%@ after=%@ music=%@",
+              "\(recentY)",
+              recentAfter.exists ? "\(recentAfter.frame.minY)" : "gone",
+              music.exists ? "yes" : "no")
+        XCTAssertTrue(recentAfter.exists,
+                      "Crown on Now Playing paged Home to Music "
+                      + "(Home kept Crown ownership)")
+        XCTAssertEqual(recentAfter.frame.minY, recentY,
+                       accuracy: 6,
+                       "Crown on Now Playing scrolled Home list "
+                       + "(Home kept Crown ownership)")
+    }
+
+    /// Build 24 (owner Dec 27, build 23): swipe Home ->
+    /// Settings, Crown must scroll Settings by default, no
+    /// tap. Prior gate launched directly on the settings
+    /// mock screen, which never reproduced the swipe entry
+    /// state (Home list kept Crown ownership).
+    func testCrownScrollsSettingsAfterSwipeNoTap() {
+        launch(screen: "podcasts")
+        XCTAssertTrue(element(containing: "Recent Episodes")
+            .waitForExistence(timeout: 5))
+        drag(from: CGVector(dx: 0.97, dy: 0.5),
+             to: CGVector(dx: 0.15, dy: 0.5))
+        sleep(2)
+        XCTAssertTrue(element(containing: "Settings")
+            .waitForExistence(timeout: 3),
+            "Swipe did not page to Settings")
+        attach("crown-settings-swipe-before")
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 8.0, velocity: .fast)
+        sleep(2)
+        attach("crown-settings-swipe-after")
+        let unpair = element(containing: "Unpair watch")
+        NSLog("CROWNTEST settingsSwipe unpair=%@",
+              unpair.exists ? "yes" : "no")
+        XCTAssertTrue(unpair.waitForExistence(timeout: 3),
+                      "Crown did not scroll Settings after "
+                      + "swipe (no tap)")
+    }
+
+    /// Build 24: Crown focus must RETURN to Home after
+    /// paging back from Now Playing / Settings (focus enum
+    /// is a single source of truth, not a one-way steal).
+    func testCrownScrollsHomeAfterReturnFromNowPlaying() {
+        launch(screen: "podcasts")
+        XCTAssertTrue(element(containing: "Recent Episodes")
+            .waitForExistence(timeout: 5))
+        drag(from: CGVector(dx: 0.03, dy: 0.5),
+             to: CGVector(dx: 0.85, dy: 0.5))
+        sleep(2)
+        XCTAssertTrue(app.buttons["Pause"].exists
+                      || app.buttons["Play"].exists,
+                      "Swipe did not page to Now Playing")
+        drag(from: CGVector(dx: 0.8, dy: 0.5),
+             to: CGVector(dx: 0.15, dy: 0.5))
+        sleep(2)
+        attach("crown-home-return-before")
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 8.0, velocity: .fast)
+        sleep(2)
+        attach("crown-home-return-after")
+        // Crown at the bottom boundary of Podcasts pages to
+        // Music in the vertical TabView, or scrolls to Shows;
+        // either proves Home owns Crown again. Still being on
+        // an unscrolled Podcasts top proves it does not.
+        let shows = element(containing: "Shows")
+        let music = element(containing: "All Songs")
+        NSLog("CROWNTEST homeReturn shows=%@ music=%@",
+              shows.exists ? "yes" : "no",
+              music.exists ? "yes" : "no")
+        XCTAssertTrue(shows.exists || music.exists,
+                      "Crown did not scroll/page Home after "
+                      + "returning from Now Playing")
+    }
+
+    /// Diagnostic (build 24): which element actually has
+    /// Crown focus after each swipe? Logs every focused
+    /// element label; assertions live in the swipe tests.
+    func testCrownFocusDiagnosticDump() {
+        launch(screen: "podcasts")
+        XCTAssertTrue(element(containing: "Recent Episodes")
+            .waitForExistence(timeout: 5))
+        func dump(_ stage: String) {
+            let all = app.descendants(matching: .any)
+                .allElementsBoundByIndex
+            let focused = all.filter { $0.hasFocus }
+                .map { "[\($0.elementType.rawValue)] \($0.label)" }
+            NSLog("CROWNTEST dump %@ focused=%@",
+                  stage, focused.joined(separator: " | "))
+        }
+        dump("home")
+        attach("diag-home")
+        drag(from: CGVector(dx: 0.03, dy: 0.5),
+             to: CGVector(dx: 0.85, dy: 0.5))
+        sleep(2)
+        dump("nowplaying")
+        attach("diag-nowplaying")
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 2.0, velocity: .fast)
+        sleep(1)
+        attach("diag-nowplaying-after-crown")
+        drag(from: CGVector(dx: 0.8, dy: 0.5),
+             to: CGVector(dx: 0.15, dy: 0.5))
+        sleep(2)
+        dump("home-again")
+        drag(from: CGVector(dx: 0.97, dy: 0.5),
+             to: CGVector(dx: 0.15, dy: 0.5))
+        sleep(2)
+        dump("settings")
+        attach("diag-settings")
+        XCUIDevice.shared.rotateDigitalCrown(
+            delta: 2.0, velocity: .fast)
+        sleep(1)
+        attach("diag-settings-after-crown")
+    }
+
     func testSettingsDiagnosticsReachable() {
         launch(screen: "settings-diag")
         sleep(1)

@@ -36,6 +36,8 @@ struct PodcastsHomeView: View {
     /// Owned by RootView: pager swipes only at this root; show
     /// detail keeps native back + episode swipe actions.
     @Binding var path: [PodcastRoute]
+    /// See MusicHomeView.showsCrownAccessory (build 24).
+    var showsCrownAccessory: Bool = true
     // Build 17 gesture arbitration (zone-locked, no row drag
     // gesture): Recent rows carry NO custom DragGesture. The
     // build 11-16 simultaneous row-claim drag killed the
@@ -140,6 +142,9 @@ struct PodcastsHomeView: View {
             }
             // Build 17: no scrollPosition binding on this List
             // (Music home has none and scrolls/swipes fine).
+            .digitalCrownAccessory(
+                showsCrownAccessory ? .visible : .hidden)
+            .scrollIndicators(.visible)
             .navigationTitle("Podcasts")
             .onAppear {
 #if DEBUG

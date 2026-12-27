@@ -93,6 +93,39 @@ UI tests, and marked as such — never silently "passed".
       (date + method) in scripts/ux-gate.sh. The waiver
       does not waive future builds; the hard blocker
       stands for any new UNPROVEN core interaction.
+- [ ] Build 23: swipe Home -> Now Playing, Crown volume
+      NO tap (focus arms after swipe settles, pages stay
+      mounted); Crown scrolls Settings. Build 22 unmount
+      REGRESSED both on-wrist Dec 27. Native Apple scroll
+      indicator ON Music/Podcasts/Settings (owner Dec 27:
+      nice to see); custom pink Settings bar stays removed;
+      Now Playing no competing scrollbar.
+      testCrownFocusAfterSwipeToNowPlayingNoTap +
+      testCrownScrollsSettings. FAILED on-wrist Dec 27 8:20
+      AM: scrollbar back on Now Playing, no volume focus,
+      Settings no default Crown scroll. Delayed arming was
+      not the mechanism.
+- [ ] Build 24 root cause (reproduced in sim Dec 27 on
+      build-23 code): custom ZStack pager keeps all pages
+      mounted offset offscreen; watchOS binds Crown to ONE
+      scrollable and does not transfer ownership on offset/
+      .disabled/delayed-arm/unmount-remount. Home list kept
+      ownership over Now Playing (ring.hasFocus=no after
+      swipe) and Settings (Crown after swipe did not
+      scroll); Home-after-return passed because Home never
+      lost it. Prior gate launched directly on settings/
+      nowplaying mock screens — never the swipe entry state.
+      Fix: single @FocusState CrownTarget enum at pager
+      level; Music/Podcasts/Settings lists + volume ring
+      .focused(equals:); RootView assigns on every page/
+      section change (+ settle re-claim); crown.focus_changed
+      telemetry. Proof required in sim, NO tap:
+      testCrownFocusAfterSwipeToNowPlayingNoTap (ring
+      hasFocus=yes), testCrownScrollsSettingsAfterSwipeNoTap,
+      testCrownScrollsHomeAfterReturnFromNowPlaying.
+      Native indicator ON Music/Podcasts/Settings, none on
+      Now Playing, no pink custom bar. System-volume move
+      itself remains sim-inert; wrist confirm required.
 - [ ] Focus path: refocus timer while Now Playing active,
       resignFocus when inactive, no tap overlay over ring
       (build 20 root causes), focus_attempt telemetry

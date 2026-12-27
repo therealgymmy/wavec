@@ -932,18 +932,27 @@ final class AppState: ObservableObject {
 
     var hasFailedPlaybackRetry: Bool { lastFailedPlayRequest != nil }
 
-    func playPlaylist(_ playlist: LibraryPlaylist, startAt trackId: String? = nil) {
+    func playPlaylist(_ playlist: LibraryPlaylist,
+                      startAt trackId: String? = nil,
+                      shuffle: Bool? = nil) {
         let tracks = library.tracks(in: playlist).filter(\.isWatchPlayable)
-        playTracks(tracks, startAt: trackId, context: playlist.id)
+        playTracks(tracks, startAt: trackId, context: playlist.id,
+                   shuffle: shuffle)
     }
 
-    func playAllTracks(startAt trackId: String? = nil) {
+    func playAllTracks(startAt trackId: String? = nil,
+                       shuffle: Bool? = nil) {
         playTracks(library.tracks.filter(\.isWatchPlayable),
-                   startAt: trackId, context: "library")
+                   startAt: trackId, context: "library",
+                   shuffle: shuffle)
     }
 
     private func playTracks(_ tracks: [Track], startAt trackId: String?,
-                            context: String) {
+                            context: String, shuffle: Bool? = nil) {
+        // Playlist Play/Shuffle buttons (build 25): Play forces
+        // ordered playback from the top, Shuffle forces shuffle
+        // on. Row taps pass nil and keep the current mode.
+        if let shuffle { engine.setShuffle(shuffle) }
         playGeneration += 1
         let generation = playGeneration
         requestNowPlaying()

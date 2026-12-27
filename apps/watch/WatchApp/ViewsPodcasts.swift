@@ -394,10 +394,10 @@ struct ShowDetailView: View {
                     url: (episode.artworkUrl ?? show.artworkUrl)
                         .flatMap(URL.init(string:)),
                     size: 32, symbol: "mic.fill")
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(episode.title)
-                        .font(.callout)
-                        .lineLimit(3)
+                        .font(.footnote.bold())
+                        .lineLimit(2)
                         .foregroundStyle(played ? .secondary : .primary)
                     HStack(spacing: 6) {
                         if let duration = episode.durationSec {

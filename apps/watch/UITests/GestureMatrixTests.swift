@@ -217,9 +217,16 @@ final class GestureMatrixTests: XCTestCase {
         launch(screen: "show")
         let row = element(containing: "The Agents Are Coming")
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let showRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@",
+                        "The Agents Are Coming")).firstMatch
+        NSLog("ROWHEIGHT show=%.1f", showRow.frame.height)
+        XCTAssertLessThan(showRow.frame.height, 80,
+                          "Show episode row not compact")
+        attach("show-compact-rows")
         let y = row.frame.midY / app.windows.firstMatch.frame.height
-        drag(from: CGVector(dx: 0.72, dy: y),
-             to: CGVector(dx: 0.22, dy: y))
+        slowDrag(from: CGVector(dx: 0.82, dy: y),
+                 to: CGVector(dx: 0.12, dy: y))
         attach("show-row-swipe")
         XCTAssertTrue(app.buttons["Download"]
             .waitForExistence(timeout: 3),
@@ -243,11 +250,11 @@ final class GestureMatrixTests: XCTestCase {
 
     func testPlaylistTrackTapAndSwipe() {
         launch(screen: "playlist")
-        let row = element(containing: "Firelight Over the Bay")
+        let row = element(containing: "Silver Morning Run")
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         let y = row.frame.midY / app.windows.firstMatch.frame.height
-        drag(from: CGVector(dx: 0.72, dy: y),
-             to: CGVector(dx: 0.22, dy: y))
+        slowDrag(from: CGVector(dx: 0.82, dy: y),
+                 to: CGVector(dx: 0.12, dy: y))
         attach("playlist-row-swipe")
         let download = app.buttons["Download"]
         let remove = app.buttons["Remove download"]
@@ -263,6 +270,58 @@ final class GestureMatrixTests: XCTestCase {
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 3)
                       || app.buttons["Play"].exists,
                       "Track tap did not land on Now Playing")
+    }
+
+    /// Build 25: playlist header has Play AND Shuffle side
+    /// by side; Shuffle tap starts shuffled playback (Now
+    /// Playing shows Shuffle on). Song rows are compact
+    /// like Recent episode rows (footnote title).
+    func testPlaylistPlayAndShuffleButtons() {
+        launch(screen: "playlist")
+        let play = app.buttons["Play"]
+        let shuffle = app.buttons["Shuffle play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5),
+                      "Playlist Play button missing")
+        XCTAssertTrue(shuffle.exists,
+                      "Playlist Shuffle button missing")
+        XCTAssertGreaterThan(shuffle.frame.minX, play.frame.minX,
+                             "Shuffle must sit beside Play")
+        XCTAssertLessThan(abs(shuffle.frame.midY - play.frame.midY), 6,
+                          "Play and Shuffle must share one row")
+        let row = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@",
+                        "Silver Morning Run")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        NSLog("ROWHEIGHT playlist=%.1f", row.frame.height)
+        XCTAssertLessThan(row.frame.height, 72,
+                          "Playlist song row not compact")
+        attach("playlist-play-shuffle")
+        shuffle.tap()
+        sleep(2)
+        attach("playlist-shuffle-nowplaying")
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 3)
+                      || app.buttons["Play"].exists,
+                      "Shuffle tap did not land on Now Playing")
+        XCTAssertTrue(app.buttons["Shuffle on"]
+                        .waitForExistence(timeout: 8),
+                      "Shuffle tap did not turn shuffle on")
+    }
+
+    /// Build 25: Play tap starts ordered playback (shuffle
+    /// off on Now Playing).
+    func testPlaylistPlayButtonOrdered() {
+        launch(screen: "playlist")
+        let play = app.buttons["Play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        play.tap()
+        sleep(2)
+        attach("playlist-play-nowplaying")
+        XCTAssertTrue(element(containing: "Silver Morning Run")
+            .waitForExistence(timeout: 5),
+            "Play did not start at playlist top")
+        XCTAssertTrue(app.buttons["Shuffle off"]
+                        .waitForExistence(timeout: 8),
+                      "Play tap did not turn shuffle off")
     }
 
     // MARK: Now Playing / Settings

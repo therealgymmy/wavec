@@ -67,8 +67,10 @@ struct RootView: View {
     @State private var page: WaveCPage = RootView.initialPage
     @State private var homeSection: HomeSection =
         RootView.initialSection
-    @State private var musicPath: [MusicRoute] = []
-    @State private var podcastPath: [PodcastRoute] = []
+    @State private var musicPath: [MusicRoute] =
+        RootView.initialMusicPath
+    @State private var podcastPath: [PodcastRoute] =
+        RootView.initialPodcastPath
     @State private var dragOffset: CGFloat = 0
     @State private var suppressPager = false
     // Build 17: no row-touch claim state. Arbitration is by
@@ -128,6 +130,31 @@ struct RootView: View {
         return .home
     }
 
+    // Build 25: playlist/show mock screens route through the
+    // REAL pager (preset navigation path) instead of a
+    // standalone stack, so Play/Shuffle/row taps page to Now
+    // Playing exactly as on-wrist. The standalone stack made
+    // navigation untestable (tap played, never paged).
+    private static var initialMusicPath: [MusicRoute] {
+#if DEBUG
+        if MockSeed.isEnabled,
+           ["playlist", "playlistartoffline"]
+               .contains(MockSeed.screen) {
+            return [.playlist("p1")]
+        }
+#endif
+        return []
+    }
+
+    private static var initialPodcastPath: [PodcastRoute] {
+#if DEBUG
+        if MockSeed.isEnabled && MockSeed.screen == "show" {
+            return [.show("s1")]
+        }
+#endif
+        return []
+    }
+
     private static var initialSection: HomeSection {
 #if DEBUG
         if MockSeed.isEnabled,
@@ -176,31 +203,7 @@ struct RootView: View {
 
     @ViewBuilder
     private var pairedContent: some View {
-#if DEBUG
-        if MockSeed.isEnabled && ["playlist", "playlistartoffline"].contains(MockSeed.screen),
-           let playlist = library.playlists.first {
-            NavigationStack {
-                TrackListView(
-                    title: playlist.title,
-                    tracks: library.tracks(in: playlist),
-                    coverIdentity: library
-                        .coverArtworkIdentity(for: playlist),
-                    coverUrl: library.coverArtworkUrl(for: playlist),
-                    coverData: library.coverArtworkData(for: playlist),
-                    onPlayTrack: { track in
-                        state.playPlaylist(playlist, startAt: track.id)
-                    },
-                    onPlayPlaylist: { state.playPlaylist(playlist) })
-            }
-        } else if MockSeed.isEnabled && MockSeed.screen == "show",
-                  let show = podcasts.shows.first {
-            NavigationStack { ShowDetailView(show: show) }
-        } else {
-            pager
-        }
-#else
         pager
-#endif
     }
 
     private var isHomeRoot: Bool {

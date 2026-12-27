@@ -126,6 +126,13 @@ UI tests, and marked as such — never silently "passed".
       Native indicator ON Music/Podcasts/Settings, none on
       Now Playing, no pink custom bar. System-volume move
       itself remains sim-inert; wrist confirm required.
+- [ ] Build 25: playlist header Play + Shuffle side by
+      side (Play = ordered from top, shuffle off; Shuffle =
+      shuffle on, random opener); row tap keeps mode.
+      testPlaylistPlayAndShuffleButtons +
+      testPlaylistPlayButtonOrdered. Playlist song rows and
+      podcast show episode rows compact like Recent
+      episodes (footnote-bold title, 2 lines, 32pt art).
 - [ ] Focus path: refocus timer while Now Playing active,
       resignFocus when inactive, no tap overlay over ring
       (build 20 root causes), focus_attempt telemetry

@@ -95,7 +95,9 @@ struct MusicHomeView: View {
                         onPlayTrack: { track in
                             state.playAllTracks(startAt: track.id)
                         },
-                        onPlayPlaylist: { state.playAllTracks() })
+                        onPlayPlaylist: { shuffle in
+                            state.playAllTracks(shuffle: shuffle)
+                        })
                 case .playlist(let id):
                     if let playlist = library.playlists.first(
                         where: { $0.id == id }) {
@@ -110,8 +112,9 @@ struct MusicHomeView: View {
                                 state.playPlaylist(
                                     playlist, startAt: track.id)
                             },
-                            onPlayPlaylist: {
-                                state.playPlaylist(playlist)
+                            onPlayPlaylist: { shuffle in
+                                state.playPlaylist(playlist,
+                                                   shuffle: shuffle)
                             })
                     } else {
                         Text("Playlist unavailable.")
@@ -154,9 +157,10 @@ struct TrackListView: View {
     /// and page to Now Playing. Swipe download/delete actions
     /// below never call this, so they never navigate.
     var onPlayTrack: (Track) -> Void
-    /// Playlist Play/Shuffle button: starts the playlist context
-    /// (shuffle = random opener) and pages to Now Playing.
-    var onPlayPlaylist: () -> Void
+    /// Playlist Play/Shuffle buttons (build 25): Play starts
+    /// ordered from the top, Shuffle starts shuffled with a
+    /// random opener; both page to Now Playing.
+    var onPlayPlaylist: (Bool) -> Void
 
     var body: some View {
         List {
@@ -172,15 +176,32 @@ struct TrackListView: View {
                 }
                 .listRowBackground(Color.clear)
             }
-            Button {
-                onPlayPlaylist()
-            } label: {
-                Label(engine.shuffleOn ? "Shuffle play" : "Play",
-                      systemImage: engine.shuffleOn
-                        ? "shuffle" : "play.fill")
-                    .bold()
-                    .foregroundStyle(.pink)
+            HStack(spacing: 8) {
+                Button {
+                    onPlayPlaylist(false)
+                } label: {
+                    Label("Play", systemImage: "play.fill")
+                        .font(.footnote.bold())
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.pink)
+                .accessibilityLabel("Play")
+                Button {
+                    onPlayPlaylist(true)
+                } label: {
+                    Label("Shuffle", systemImage: "shuffle")
+                        .font(.footnote.bold())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.pink)
+                .accessibilityLabel("Shuffle play")
             }
+            .listRowBackground(Color.clear)
             ForEach(tracks) { track in
                 Button {
                     onPlayTrack(track)
@@ -192,7 +213,7 @@ struct TrackListView: View {
                             size: 32)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(track.title)
-                                .font(.callout)
+                                .font(.footnote.bold())
                                 .lineLimit(2)
                             Text(track.artist)
                                 .font(.caption2)
